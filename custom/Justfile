@@ -532,3 +532,5 @@ re-wireplumber:
 
 start-docker:
     sudo systemctl start docker
+headphone-fix:
+    pactl set-card-profile bluez_card.7C_FE_62_76_7B_9E a2dp-sink

@@ -108,7 +108,7 @@
         ],
         "ram": true,
         "snapToGrid": true,
-        "visualizer": true,
+        "visualizer": false,
         "widgetLayout": {
             "battery": {
                 "x": 0.8593996840442338,
@@ -171,7 +171,7 @@
         ]
     },
     "equalizer": {
-        "enabled": true,
+        "enabled": false,
         "gains": [
             -4,
             -3,
@@ -256,7 +256,7 @@
         "ringRadius": 220,
         "sensitivity": 1,
         "smoothing": 0.9041796875,
-        "style": "dots"
+        "style": "ring"
     },
     "wallpaper": {
         "deriveAccents": false,
