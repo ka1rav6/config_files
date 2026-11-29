@@ -24,7 +24,7 @@ Column {
                 { id: "balanced", label: "Balanced", icon: "balanced",
                   desc: "The designed experience. Visualizer runs while audio plays, blur on, full-speed animations." },
                 { id: "visual", label: "Visual", icon: "performance",
-                  desc: "More visualizer bands, faster widget updates. Intended for AC power." }
+                  desc: "More visualizer bands, faster widget updates. Stays on with the charger out until the battery drops to 25%." }
             ]
 
             Rectangle {
@@ -115,7 +115,7 @@ Column {
         SettingRow {
             width: parent.width
             label: "Drop to Battery Saver on battery"
-            description: "Lowers the effective profile without changing the one you picked, so plugging back in restores it."
+            description: "Lowers the effective profile without changing the one you picked, so plugging back in restores it. Visual is kept on battery until 25%."
             Toggle {
                 checked: Settings.performance.autoSaverOnBattery
                 onToggled: (v) => Settings.performance.autoSaverOnBattery = v

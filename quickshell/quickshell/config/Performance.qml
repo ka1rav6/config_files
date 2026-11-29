@@ -23,11 +23,13 @@ import qs
 //             actually playing, blur is on, animations are full speed.
 //
 //   visual    Everything on, nothing gated. Higher visualizer framerate, more
-//             bands. Intended for AC power on the external monitor.
+//             bands. Kept on battery down to 25 %.
 //
 // AUTOMATIC DOWNSHIFT
 //   With `autoSaverOnBattery`, unplugging drops the *effective* profile to
 //   saver without touching the *chosen* profile, so plugging back in restores
+//   it. Visual is the exception: it stays in force on battery until the charge
+//   falls to 25 %, then drops to saver the same way. Plugging in restores
 //   whatever was picked. The Settings UI shows both -- "Balanced (on battery:
 //   saver)" -- so the downshift is never a mystery.
 //
@@ -60,10 +62,22 @@ Singleton {
     // no reading /sys on a timer.
     readonly property bool onBattery: UPower.onBattery
 
+    // Battery level (0-1) at or below which a deliberately chosen Visual
+    // profile gives way to saver on battery.
+    readonly property real visualBatteryFloor: 0.25
+    readonly property bool batteryLow: root.hasBattery && root.batteryPercent <= root.visualBatteryFloor
+
     // What is actually in force right now.
+    //
+    // Picking Visual is a deliberate "I want the effects" instruction, so the
+    // battery downshift leaves it alone until the battery reaches the floor
+    // above. Balanced still drops to saver as soon as the charger comes out.
     readonly property string profile: {
-        if (Settings.performance.autoSaverOnBattery && root.onBattery)
+        if (Settings.performance.autoSaverOnBattery && root.onBattery) {
+            if (root.chosenProfile === "visual" && !root.batteryLow)
+                return "visual";
             return "saver";
+        }
         return root.chosenProfile;
     }
 
@@ -81,8 +95,12 @@ Singleton {
     // effects and Hyprland's animations off with the charger connected.
     readonly property bool systemSaver: root.onBattery && PowerProfiles.profile === PowerProfile.PowerSaver
 
-    // Either kind of battery saver.
-    readonly property bool batterySaver: root.saver || root.systemSaver
+    // Either kind of battery saver. A Visual profile that is actually in force
+    // (chosen, and the battery above the floor) overrides the system's Power
+    // Saver: picking Visual is an explicit request for the effects, cursor
+    // trail and Hyprland animations included. Below the floor the profile
+    // itself drops to saver, so this goes back to true on its own.
+    readonly property bool batterySaver: root.saver || (root.systemSaver && !root.visual)
 
     // Battery saver means NO animation, not shorter ones: motionScale drops to
     // 0, Hyprland's own animations are switched off (services/AnimationPolicy),

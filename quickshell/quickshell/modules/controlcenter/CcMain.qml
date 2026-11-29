@@ -314,7 +314,9 @@ Column {
         Text {
             width: parent.width
             visible: Performance.downshifted
-            text: "On battery — running in " + Performance.profile
+            text: (Settings.performance.profile === "visual"
+                   ? "Battery at " + Math.round(Performance.batteryPercent * 100) + "% — running in "
+                   : "On battery — running in ") + Performance.profile
             color: Theme.warning
             font.family: Appearance.font
             font.pixelSize: Appearance.fontCaption
