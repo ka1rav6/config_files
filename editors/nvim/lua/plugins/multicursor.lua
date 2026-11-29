@@ -28,6 +28,23 @@ return {
             -- just the part that happens to be on screen.
             match_visible_only = false,
 
+            -- <C-Space> (MultipleCursorsAddDelete) deliberately *locks* the
+            -- cursors it pins, so they stay put while you move to the next
+            -- spot -- but locked cursors also ignore typing. <CR> in normal
+            -- mode toggles the lock. custom_key_maps only exist while extra
+            -- cursors do, so plain <CR> is untouched the rest of the time.
+            -- "nowrap" = run once, not once per cursor.
+            custom_key_maps = {
+                {
+                    "n",
+                    "<CR>",
+                    function()
+                        require("multiple-cursors").lock()
+                    end,
+                    "nowrap",
+                },
+            },
+
             pre_hook = function()
                 -- cursorline and matchparen both follow the real cursor only,
                 -- so they actively mislead once there are several.
@@ -147,6 +164,18 @@ return {
                 mode = "x",
                 desc = "Multicursor: cursor per selected line",
             },
+        },
+    },
+
+    -- LazyVim's flash.nvim maps <C-Space> (treesitter incremental selection)
+    -- in n/x/o, and because flash loads on VeryLazy -- after the mapping above
+    -- -- it silently wins in normal mode: Ctrl+Space started a selection
+    -- instead of pinning a cursor. Drop only flash's normal-mode copy; the
+    -- incremental selection still works from visual mode (v, then <C-Space>).
+    {
+        "folke/flash.nvim",
+        keys = {
+            { "<c-space>", mode = "n", false },
         },
     },
 
