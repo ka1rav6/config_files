@@ -1,0 +1,18 @@
+# hyprtodo's mail backend. It owns notmuch, the gmi subprocess and the OAuth
+# tokens, and keeps the task list current while the GUI is closed.
+#
+# Note: on this machine graphical-session.target is never activated, so the unit
+# is ordered After= it but wanted by default.target. Wanting graphical-session
+# would leave it enabled and never started.
+[Unit]
+Description=hyprtodo mail backend
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/hyprtodo-maild
+Restart=on-failure
+RestartSec=5
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=default.target

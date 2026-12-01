@@ -343,7 +343,6 @@ hl.bind(mod .. " + Y", scratchpads.toggle("music"))
 -- the workspace submap leader and H/M/C are all taken.
 hl.bind(mod .. " + O", scratchpads.toggle("whatsapp"))
 hl.bind(mod .. " + SHIFT + H", scratchpads.toggle("todo"))
-
 -- SUPER + ALT + T -- promote the showing scratchpad into the layout: the window
 -- stops being a centred overlay on a hidden workspace and becomes an ordinary
 -- tile on the workspace you are looking at, and a fresh scratchpad spawns hidden

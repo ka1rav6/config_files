@@ -43,6 +43,19 @@ return {
 
                 v_analyzer = {},
 
+                -- ols + odinfmt are installed by hand in ~/.local/opt/ols (nightly build,
+                -- symlinked into ~/.local/bin), so Mason must not install its own copy.
+                -- ols locates the compiler's core/base/vendor via `odin root`.
+                ols = {
+                    mason = false,
+                    init_options = {
+                        enable_semantic_tokens = true,
+                        enable_document_symbols = true,
+                        enable_hover = true,
+                        enable_snippets = true,
+                    },
+                },
+
                 zls = {
                     on_attach = function(client)
                         client.server_capabilities.documentFormattingProvider = false

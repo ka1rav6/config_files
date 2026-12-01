@@ -358,7 +358,6 @@
         "on-click": "hyprctl dispatch 'hl.dsp.workspace.toggle_special(\"todo\")'",
         "on-click-right": "hyprctl dispatch 'hl.dsp.focus({ workspace = \"special:todo\" })'"
     },
-
     // Title of the focused window.
     "hyprland/window": {
         "format": "{title}",

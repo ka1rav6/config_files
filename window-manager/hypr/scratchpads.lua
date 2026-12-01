@@ -291,11 +291,80 @@ end
 -- window.open subscription at the bottom of this file, the moment the window
 -- really maps -- exact, and no polling or guessing at start-up times.
 --
--- A global, for the same reason as the subscription handle below: `hyprctl
--- reload` rebuilds `scratchpads` from `{}` at the top of this file, so a flag
--- parked on the module would be lost mid-spawn. `or {}` keeps the table a
--- reload inherited instead of resetting it.
+-- PERSISTED TO A FILE, NOT JUST HELD IN LUA -- READ BEFORE CHANGING IT
+--   A config reload runs this file in a FRESH Lua state, so a global alone is
+--   wiped by every reload. That is exactly what put TWO of each prespawned
+--   scratchpad on screen at every login (seen 2026-12-01):
+--
+--     08:30:57  hyprland.start   -> ensure_prespawned() spawns both, flags set
+--     08:30:58  qs-pointer/load.sh runs `hyprctl plugin load`, and loading a
+--               plugin RELOADS THE CONFIG. Fresh Lua state, flags gone,
+--               monitors exist so autostart.lua's guard passes, and neither
+--               window has mapped yet -> ensure_prespawned() spawns both AGAIN.
+--
+--   So the flags live in a file under this Hyprland instance's runtime dir
+--   ($XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE). It survives a
+--   reload, and it can never leak into the next session: a new login is a new
+--   instance signature, so a new directory.
+--
+--   If either variable is missing (should not happen under Hyprland) the
+--   flags fall back to memory only -- the old behaviour, not a crash.
+local PENDING_SPAWNS_FILE
+do
+    local runtime_dir = os.getenv("XDG_RUNTIME_DIR")
+    local signature = os.getenv("HYPRLAND_INSTANCE_SIGNATURE")
+    if runtime_dir and signature then
+        PENDING_SPAWNS_FILE = runtime_dir .. "/hypr/" .. signature .. "/scratchpad-pending-spawns"
+    end
+end
+
+--- Read the flags a previous Lua state left behind, as { id = os.time() }.
+local function load_pending_spawns()
+    local pending = {}
+    if not PENDING_SPAWNS_FILE then
+        return pending
+    end
+
+    local file = io.open(PENDING_SPAWNS_FILE, "r")
+    if not file then
+        return pending
+    end
+
+    for line in file:lines() do
+        local id, started = line:match("^(%S+)%s+(%d+)$")
+        if id then
+            pending[id] = tonumber(started)
+        end
+    end
+    file:close()
+    return pending
+end
+
+--- Write the current flags back out. Called on every change.
+local function save_pending_spawns()
+    if not PENDING_SPAWNS_FILE then
+        return
+    end
+
+    -- pcall: a failed write must never take a toggle or a spawn down with it.
+    pcall(function()
+        local file = io.open(PENDING_SPAWNS_FILE, "w")
+        if not file then
+            return
+        end
+        for id, started in pairs(_scratchpad_pending_spawns) do
+            file:write(id, " ", started, "\n")
+        end
+        file:close()
+    end)
+end
+
+-- Still a global as well, so a reload that DOES keep the Lua state also keeps
+-- the table. The file is merged in on top either way.
 _scratchpad_pending_spawns = _scratchpad_pending_spawns or {}
+for id, started in pairs(load_pending_spawns()) do
+    _scratchpad_pending_spawns[id] = started
+end
 
 -- Escape hatch, NOT the mechanism. A spawn that never produces a window at all
 -- -- a command that is not installed, an app that crashes on start -- would
@@ -317,6 +386,7 @@ local function spawn_pending(app)
     -- is being asked to do.
     if os.time() - started > PENDING_SPAWN_TIMEOUT then
         _scratchpad_pending_spawns[app.id] = nil
+        save_pending_spawns()
         return false
     end
 
@@ -327,6 +397,7 @@ end
 --- focus where it is, so a login-time spawn never steals the screen.
 local function spawn(app)
     _scratchpad_pending_spawns[app.id] = os.time()
+    save_pending_spawns()
     hl.dispatch(hl.dsp.exec_cmd(app.command, { workspace = "special:" .. app.workspace .. " silent" }))
 end
 
@@ -614,7 +685,10 @@ local function clear_pending_spawn(window)
 
     for _, app in ipairs(scratchpads.apps) do
         if belongs_to(app, window) then
-            _scratchpad_pending_spawns[app.id] = nil
+            if _scratchpad_pending_spawns[app.id] ~= nil then
+                _scratchpad_pending_spawns[app.id] = nil
+                save_pending_spawns()
+            end
             return
         end
     end

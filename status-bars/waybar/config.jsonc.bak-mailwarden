@@ -1,0 +1,530 @@
+// ============================================================================
+// waybar — the top status bar
+// ============================================================================
+// Started once at login from ~/.config/hypr/autostart.lua, guarded by a pgrep
+// so `hyprctl reload` does not stack a second bar on top of the first.
+//
+// This file is .jsonc — JSON with Comments. `//` comments are valid here and
+// waybar's parser strips them. That is NOT true of every JSON config on this
+// system: ~/.config/wlogout/layout is parsed in strict mode and breaks
+// outright if a comment is added, which is why its documentation lives in a
+// separate README.md instead.
+//
+// Appearance (colours, radius, spacing) is entirely in style.css alongside
+// this file; this file decides which modules exist and what they do.
+//
+// Reload after editing:  killall -SIGUSR2 waybar
+// Check for errors:      waybar -l debug
+//
+// Module reference: https://github.com/Alexays/Waybar/wiki/Configuration
+// ============================================================================
+{
+    // "top" places the bar in the layer-shell overlay above normal windows.
+    "layer": "top",
+    "position": "top",
+
+    "height": 38,
+
+    // Margins detach the bar from the screen edges so it reads as a floating
+    // pill rather than a docked strip. This is what makes the rounded corners
+    // in style.css visible — with zero margin the radius has nothing to round
+    // against. Hyprland reserves the space automatically, so windows still tile
+    // below it.
+    "margin-top": 8,
+    "margin-left": 14,
+    "margin-right": 14,
+
+    // --- Module layout ------------------------------------------------------
+    // Three independent groups. Order within each array is left-to-right.
+    // A module only renders if it also has a configuration block below.
+
+    "modules-left": [
+        "custom/launcher",
+        "hyprland/workspaces",
+        "custom/hyprtodo",
+        "hyprland/window"
+    ],
+
+    "modules-center": [
+        "custom/media",
+        "clock"
+    ],
+
+    // The right side is deliberately short now.
+    //
+    // Everything that was an interactive mini-application here has moved into
+    // the Quickshell desktop shell, where it shares one visual language instead
+    // of each module opening its own differently-styled popup:
+    //
+    //   cpu, memory              -> Dashboard          (SUPER + SHIFT + D)
+    //   microphone               -> Control Center     (SUPER + A)
+    //   power-profiles-daemon    -> Control Center
+    //   idle_inhibitor           -> Control Center
+    //   custom/power             -> Power menu         (SUPER + M)
+    //
+    // (SUPER + M genuinely opens the shell's power menu now. Until 2026-09-20
+    // that line was aspirational: the key still ran wlogout via
+    // scripts/power-menu.sh, and modules/power/PowerMenu.qml was built,
+    // registered a `power` IPC target and was never bound to anything. wlogout
+    // is now the fallback for when the shell is not running.)
+    //   tray                     -> removed with nm-applet / blueman-applet,
+    //                               and not back: custom/kdeconnect replaced
+    //                               its one remaining item. The "tray" block
+    //                               further down is kept but inert -- see the
+    //                               note on it.
+    //
+    // What is left is persistent STATUS -- the four things worth reading
+    // without opening anything. They are grouped so they render as one pill
+    // rather than four separate islands; see #status-group in style.css.
+    "modules-right": [
+        "custom/record",
+        "custom/kdeconnect",
+        "group/status",
+        "battery",
+        "custom/notifications"
+    ],
+
+    // Recording indicator  —  present only while recording.
+    //
+    // "interval": "once" plus "signal" is the no-polling shape: waybar runs
+    // the script at startup and then ONLY when it gets SIGRTMIN+9, which
+    // ~/.config/hypr/scripts/record.sh sends on every state change. An idle
+    // machine runs nothing for this module.
+    //
+    // The signal number is shared knowledge with that script -- change one and
+    // change the other. It must also stay clear of SIGRTMIN+8, which
+    // hyprtodo-cli sends after every todo write (see the top of
+    // ~/.config/hypr/daemons/barfeed-hyprtodo.c for why that matters).
+    //
+    // An empty "text" hides the module, so there is no placeholder on the bar
+    // when nothing is being recorded.
+    "custom/record": {
+        "exec": "$HOME/.config/hypr/scripts/record.sh status",
+        "return-type": "json",
+        "interval": "once",
+        "signal": 9,
+        "on-click": "$HOME/.config/hypr/scripts/record.sh toggle",
+        "tooltip": true
+    },
+
+    // KDE Connect  —  one button, two jobs.
+    //
+    //   left-click    the Command Center (the GUI for ~/Justfile and the
+    //                 system CLI), which is also SUPER + SHIFT + K
+    //   right-click   kdeconnect-app, the KDE GUI, exactly as before
+    //   middle-click  ring the phone
+    //
+    // WHY THIS REPLACED THE TRAY RATHER THAN SITTING NEXT TO IT
+    //   This started as a second button beside the tray, and two buttons for
+    //   one corner of the bar was the wrong answer. The tray could not simply
+    //   be retargeted: it is a StatusNotifier HOST, not a module with a
+    //   command. Its single item belonged to kdeconnect-indicator -- the icon,
+    //   the Active/Passive state and the whole context menu were drawn and
+    //   handled by that process over D-Bus, and waybar has no per-item
+    //   on-click override to give it.
+    //
+    //   So the tray is no longer in modules-right and this module stands in
+    //   its place. Nothing is lost that is not replaced:
+    //
+    //     the indicator's menu   ring, ping, browse storage, unmount, settings
+    //                            are the KDE Connect page of the Command
+    //                            Center -- which is what left-click opens.
+    //     Active/Passive         the script below reports reachability, and
+    //                            #custom-kdeconnect.away in style.css dims it
+    //                            the same way #tray > .passive did.
+    //     the KDE GUI            right-click, same as it was.
+    //
+    //   The "tray" block below is DELIBERATELY LEFT IN PLACE. A module only
+    //   renders if it is also listed in a modules-* array (see the note at the
+    //   top of this file), so keeping its configuration and its reasoning here
+    //   costs nothing and makes restoring it a one-word edit: put "tray" back
+    //   in modules-right above.
+    //
+    //   kdeconnect-indicator is no longer started at login either -- there is
+    //   nothing in autostart.lua that launches it, so putting "tray" back in
+    //   modules-right restores an empty host until the indicator is started
+    //   too. /usr/bin/kdeconnect-indicator is still installed, so that is a
+    //   one-line addition to autostart.lua, not a reinstall.
+    //
+    // Continuous mode, the same shape as custom/hyprtodo above and for the
+    // same reasons -- see the longer note there for what "no interval, no
+    // signal" means.
+    //
+    // The old `interval 30` forked a shell and one or two kdeconnect-cli
+    // processes every 30 s, and each kdeconnect-cli is a Qt/KDE binary that
+    // builds a QCoreApplication and opens its own D-Bus connection to ask one
+    // question. waybar-kdeconnect holds a single bus connection open and
+    // blocks on its fd, waking on deviceVisibilityChanged, deviceListChanged,
+    // the devices' PropertiesChanged, and NameOwnerChanged for kdeconnectd
+    // itself.
+    //
+    // THAT LAST MATCH IS A BEHAVIOUR CHANGE, not just a cheaper one: the
+    // polling version could show a stale state for up to 30 s after the phone
+    // connected, and if kdeconnectd was not running when the bar started,
+    // nothing ever told the bar when it came up. It now also distinguishes
+    // "no device reachable" from "the daemon is not running", which are very
+    // different problems to go looking for.
+    "custom/kdeconnect": {
+        "exec": "barfeed-kdeconnect",
+        "return-type": "json",
+        "restart-interval": 5,
+        // The Command Center is the Commands page of the Settings window now,
+        // not a panel of its own. The target name is unchanged on purpose --
+        // see the note on SUPER+SHIFT+K in ~/.config/hypr/bindings.lua.
+        "on-click": "quickshell ipc call commandcenter toggle",
+        "on-click-right": "kdeconnect-app",
+        // xargs -r, not $(...): with no device reachable the substitution is
+        // empty and `kdeconnect-cli -d  --ring` reads "--ring" as the device
+        // id, prints "Couldn't find device" and still exits 0 -- the same
+        // silent no-op the $KDEPHONE recipes in ~/Justfile used to have.
+        // -r simply runs nothing when there is nothing to run.
+        "on-click-middle": "kdeconnect-cli -a --id-only | head -1 | xargs -r -I{} kdeconnect-cli -d {} --ring"
+    },
+
+    // System tray -- CONFIGURED BUT NOT RENDERED.
+    //
+    // "tray" is deliberately absent from modules-right, so none of this is
+    // live. It is kept because the decision below is worth more than the
+    // thirty bytes of config, and restoring it is then a one-word edit.
+    //
+    // WHY IT IS NOT IN THE BAR
+    //   It went away with nm-applet and blueman-applet, because the Wi-Fi and
+    //   Bluetooth UIs moved into the Control Center. kdeconnect-indicator was
+    //   the one StatusNotifierItem left with no replacement -- its menu (ring,
+    //   send file, browse device, run command, SMS) is richer than
+    //   kdeconnect-app's window -- and then custom/kdeconnect above took that
+    //   job too, routing the same actions into the Command Center. With the
+    //   last consumer gone the host had nothing to host.
+    //
+    // show-passive-items WOULD BE LOAD-BEARING
+    //   If the tray ever comes back, this is the setting not to drop.
+    //   indicator/main.cpp does setStatus(count == 0 ? Passive : Active), so the
+    //   item goes Passive whenever NO device is connected -- and waybar hides
+    //   passive items by default. Without this the icon would vanish precisely
+    //   when the phone is away, which is when you most want to glance at it,
+    //   leaving an empty pill that reads as broken. It is Active, not Passive,
+    //   whenever the phone is reachable.
+    //
+    // If this ever holds more than one icon, prefer moving the newcomer into the
+    // Quickshell Control Center instead of letting the row grow -- that is the
+    // rule the four status readings above already follow.
+    "tray": {
+        "icon-size": 16,
+        "spacing": 10,
+        "show-passive-items": true
+    },
+
+    // One visual unit. `drawer` would collapse it behind a single icon, which
+    // is the opposite of what is wanted here -- these should all be readable
+    // at a glance. "modules" alone just groups them for styling.
+    "group/status": {
+        "orientation": "horizontal",
+        "modules": [
+            "network",
+            "temperature",
+            "pulseaudio",
+            "backlight"
+        ]
+    },
+
+    // ========================================================================
+    // LEFT
+    // ========================================================================
+
+    // App-launcher button. Opens the Quickshell launcher.
+    //
+    // NOT "also SUPER + SPACE", which this used to say: SUPER + SPACE is the
+    // workspace overview (bindings.lua says so explicitly), and the Quickshell
+    // launcher is deliberately left unbound because wofi on SUPER + S is the
+    // keyboard launcher by choice. This button is the only thing that opens it.
+    //
+    // Replaces nwg-drawer, which is still installed; wofi remains on SUPER + S
+    // and is what SUPER + V pipes cliphist through, so neither is orphaned.
+    "custom/launcher": {
+        "format": "󰣇",
+        "tooltip": "Applications",
+        "on-click": "quickshell ipc call launcher toggle"
+    },
+
+    "hyprland/workspaces": {
+        "format": "{name}",
+        "format-icons": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+        // Show every monitor's workspaces on every bar, rather than each bar
+        // showing only its own output's.
+        "all-outputs": true,
+        "sort-by-number": true,
+
+        // Click a workspace number to switch to it -- plain click or with any
+        // modifier held, including CTRL, since waybar's workspace buttons do
+        // not inspect modifier state.
+        //
+        // THIS DID NOT WORK UNTIL hypr-ipc-shim EXISTED, and it is worth
+        // knowing why before touching it. "activate" makes waybar send the
+        // legacy IPC string, which is hardcoded in the binary:
+        //
+        //     $ strings /usr/bin/waybar | grep 'dispatch workspace'
+        //     dispatch workspace
+        //
+        // Under a Lua config, Hyprland 0.56 evaluates whatever follows
+        // `dispatch` as Lua, and `workspace 2` is not valid Lua -- `f 2` is
+        // not call syntax -- so it fails at PARSE time:
+        //
+        //     error: [string "return hl.dispatch(workspace 2)"]:1:
+        //            ')' expected near '2'
+        //
+        // Nothing in config.jsonc can fix that; waybar has no on-click form
+        // that passes the clicked workspace to a command. So waybar now runs
+        // as a child of hypr-ipc-shim, which translates those few legacy
+        // strings into hl.dsp calls on the way through. See
+        // ~/.config/hypr/daemons/hypr-ipc-shim.c and scripts/waybar-ensure.sh.
+        "on-click": "activate",
+
+        // Scroll anywhere over the workspace numbers to walk through them,
+        // matching SUPER + scroll in bindings.lua -- same dispatcher, same
+        // direction, so the two gestures cannot disagree.
+        //
+        // UP GOES TO THE NEXT WORKSPACE: on workspace 1, wheel up lands on 2.
+        // The other way round makes wheel-up on workspace 1 wrap backwards to
+        // 10, which reads wrong against the numbers sitting right there in the
+        // bar.
+        //
+        // `e+1` / `e-1` rather than `+1` / `-1`: the `e` prefix skips empty
+        // workspaces, which is what makes scrolling land somewhere useful
+        // instead of walking into an empty workspace 7.
+        //
+        // Sent through hypr-ipc-send, NOT hyprctl, and that is deliberate.
+        //
+        // waybar is a child of hypr-ipc-shim, so its HYPRLAND_INSTANCE_SIGNATURE
+        // -- and therefore its children's -- points at the shim. hypr-ipc-send
+        // resolves that the ordinary way, so these two lines go through the
+        // shim exactly as the CLICK path does, and both pick up its
+        // cross-monitor cursor follow from one implementation instead of two
+        // that could drift apart. It is also a far smaller binary than hyprctl
+        // to spawn per tick.
+        //
+        // The legacy string form is on purpose: the shim is what turns it into
+        // Lua, so the translation lives in one place too.
+        //
+        // These are commands rather than a built-in, so each tick costs a
+        // shell. smooth-scrolling-threshold is what keeps that bounded: the
+        // touchpad emits a continuous stream of small deltas, and without a
+        // threshold one flick would fire dozens of dispatches.
+        "on-scroll-up": "hypr-ipc-send 'dispatch workspace e+1'",
+        "on-scroll-down": "hypr-ipc-send 'dispatch workspace e-1'",
+        "smooth-scrolling-threshold": 1.5
+    },
+
+    // Todo counter, backed by hyprtodo (~/.config/hyprtodo).
+    //
+    // NO `interval` AND NO `signal`, AND THAT IS THE CONFIGURATION. waybar-
+    // custom(5): "If no interval or signal is defined, it is assumed that the
+    // out script loops itself." That puts the module in continuous mode --
+    // waybar starts the program once and reads a line from it whenever it has
+    // something to say.
+    //
+    // It used to be `interval 30`, which re-ran a shell, a `command -v`, a
+    // hyprtodo-cli and four seds 2,880 times a day to discover almost every
+    // time that nothing had changed. waybar-hyprtodo blocks on epoll over an
+    // inotify watch of the hyprtodo database instead, so the bar updates the
+    // moment a task changes and costs nothing in between. It also holds a
+    // timer for midnight, because "due today" and "overdue" change at 00:00
+    // with no database write at all -- something the poll never noticed
+    // either.
+    //
+    // `pkill -SIGRTMIN+8 waybar` is no longer needed and no longer does
+    // anything: there is nothing to poke, because nothing is waiting.
+    //
+    // restart-interval is the supervision -- if the program dies, waybar
+    // starts it again after 5 s. It can only be used with continuous scripts.
+    //
+    // return-type json lets the program supply text, tooltip and a CSS class
+    // together, so styling can react to whether anything is pending.
+    //
+    // THE PROGRAM NAME MUST NOT CONTAIN "waybar". This is not style, it is a
+    // bug that already bit once. hyprtodo-cli nudges the bar after every write
+    // by running `pkill -SIGRTMIN+8 waybar` (its config.lua calls the setting
+    // `waybar_signal`), and pkill matches a SUBSTRING of the process name
+    // unless given -x. A module called waybar-hyprtodo was therefore killed --
+    // SIGRTMIN+8 terminates by default -- every time a task changed, which is
+    // precisely when the nudge fires. The module simply vanished from the bar.
+    // The old .sh modules were immune by accident: they ran as `bash`.
+    "custom/hyprtodo": {
+        "exec": "barfeed-hyprtodo",
+        "return-type": "json",
+        "restart-interval": 5,
+        // Both dispatches use Lua call syntax. Under Hyprland's Lua config
+        // `hyprctl dispatch` evaluates its argument as Lua, so the older
+        // `togglespecialworkspace todo` string form no longer parses.
+        "on-click": "hyprctl dispatch 'hl.dsp.workspace.toggle_special(\"todo\")'",
+        "on-click-right": "hyprctl dispatch 'hl.dsp.focus({ workspace = \"special:todo\" })'"
+    },
+
+    // Title of the focused window.
+    "hyprland/window": {
+        "format": "{title}",
+        // Truncate long titles so a verbose browser tab cannot push the centre
+        // clock off its centre.
+        "max-length": 45,
+        // Each monitor's bar shows its own focused window rather than a single
+        // global one.
+        "separate-outputs": true,
+        // Rewrite rules are regex -> replacement. This one maps the empty title
+        // to empty, which collapses the module on an empty workspace instead of
+        // leaving a gap.
+        "rewrite": {
+            "": ""
+        }
+    },
+
+    // ========================================================================
+    // CENTER
+    // ========================================================================
+
+    // Now playing  —  drawn by Quickshell, signalled on SIGRTMIN+11 (the same
+    // no-polling shape as the bell). It used to be waybar's own mpris module,
+    // which showed any player that merely existed -- a browser keeps one per
+    // tab that ever played anything -- and could stick on a track long after
+    // its player had gone. Quickshell's Media.shown is the rule now: a loaded
+    // track that is playing or paused, and nothing else. Empty text hides it.
+    //
+    // FIXED WIDTH, ON PURPOSE. The title is capped at 18 characters (in
+    // shell.qml, `media` bar()) and #custom-media has a matching min-width in
+    // style.css, so the pill is always the same size. That keeps the bar from
+    // shuffling as titles change, and it is what lets Quickshell know exactly
+    // where the pill is: hovering it drops the now-playing panel out of the
+    // bar (see ~/.config/quickshell/services/BarHover.qml). Change the width
+    // in style.css and bar.mediaWidth in Settings together.
+    //
+    // Click: play/pause. Scroll: next/previous. Middle-click: open the panel.
+    // All go through Quickshell so they act on the player the pill shows.
+    "custom/media": {
+        "exec": "quickshell ipc call media bar 2>/dev/null",
+        "return-type": "json",
+        "interval": "once",
+        "signal": 11,
+        "escape": true,
+        "on-click": "quickshell ipc call media playPause",
+        "on-click-middle": "quickshell ipc call media toggle",
+        "on-scroll-up": "quickshell ipc call media previous",
+        "on-scroll-down": "quickshell ipc call media next"
+    },
+
+    "clock": {
+        // strftime inside {: }. Currently "Fri, 11 Sep  02:53".
+        "format": "󰥔  {:%a, %d %b  %H:%M}",
+        "tooltip-format": "{:%A, %d %B %Y}",
+        // Opens the Quickshell dashboard: clock, an interactive calendar,
+        // media and system usage. Replaces waycal (a small Rust calendar popup
+        // in ~/.cargo/bin), which is still installed and still works, but is a
+        // separate application with its own window and its own colours.
+        //
+        // If Quickshell is not running this does nothing at all rather than
+        // erroring, and the calendar is still one `waycal` away.
+        "on-click": "quickshell ipc call dashboard dropdown"
+    },
+
+    "network": {
+        "interval": 10,
+        "format-wifi": "󰖩 {essid}",
+        "format-ethernet": "󰈀 {ipaddr}",
+        "format-disconnected": "󰖪 offline",
+        "tooltip-format-wifi": "{essid} ({signalStrength}%)\n{ifname}: {ipaddr}/{cidr}\nDown: {bandwidthDownBytes}\nUp: {bandwidthUpBytes}",
+        "tooltip-format": "{ifname}: {ipaddr}/{cidr}\nDown: {bandwidthDownBytes}\nUp: {bandwidthUpBytes}",
+        // Opens the Control Center. Replaced wifi-menu.sh (167 lines of shell
+        // driving wofi), now deleted -- it is in the dotfiles git history.
+        // nm-connection-editor keeps the right click for the things a quick
+        // panel should not try to be -- static IPs, VPNs, saved profiles.
+        "on-click": "quickshell ipc call controlcenter toggle",
+        "on-click-right": "nm-connection-editor"
+    },
+
+    "temperature": {
+        // Absolute path to the CPU package sensor. hwmon numbering is not
+        // stable across reboots, which is why this points at the coretemp
+        // platform device rather than a bare /sys/class/hwmon/hwmonN path.
+        // If the module ever goes blank, re-check with:
+        //   for f in /sys/class/hwmon/hwmon*; do echo "$f $(cat $f/name)"; done
+        "hwmon-path-abs": "/sys/devices/platform/coretemp.0/hwmon",
+        "input-filename": "temp1_input",
+        "format": "󰔏 {temperatureC}°C",
+        // Above this, waybar adds the .critical CSS class — style.css turns the
+        // readout red. mako also has a "Temperature" notification rule.
+        "critical-threshold": 85,
+        "tooltip": true,
+        // Every reading in the status group opens the same Control Center
+        // (SUPER + A), so the whole right side of the bar is one target.
+        "on-click": "quickshell ipc call controlcenter toggle"
+    },
+
+    "backlight": {
+        "device": "intel_backlight",
+        "format": "{icon} {percent}%",
+        // md-brightness_{4,6,7}. These were previously written as escaped
+        // surrogate pairs and rendered as tofu boxes — the escapes pointed at
+        // codepoints the font does not have. Verified against
+        // ~/.local/share/fonts/JetBrainsMonoNerdFont-Regular.ttf; the same
+        // glyphs are used by the shell's Icon.qml.
+        "format-icons": ["󰃝", "󰃟", "󰃠"],
+        // setsid -f detaches the popup from waybar. Without it the Python
+        // process is a child of the bar, and killing or reloading waybar would
+        // take the slider with it.
+        // The Control Center has the slider now, in the shell's own visual
+        // language. slider-popup.py (433 lines of GTK3) has been removed; it
+        // is still in the dotfiles git history if it is ever wanted back.
+        "on-click": "quickshell ipc call controlcenter toggle",
+        "on-scroll-up": "brightnessctl set 5%+",
+        "on-scroll-down": "brightnessctl set 5%-",
+        "tooltip-format": "Brightness {percent}%\nClick for the Control Center · scroll to adjust"
+    },
+
+    "pulseaudio": {
+        "format": "{icon} {volume}%",
+        "format-muted": "󰝟 muted",
+        "format-icons": {
+            "default": ["󰕿", "󰖀", "󰕾"]
+        },
+        "on-click": "quickshell ipc call controlcenter toggle",
+        "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+        "on-click-middle": "pavucontrol",
+        // -l 1.0 caps volume at 100%, preventing the software boost above
+        // unity that clips and distorts. The mute toggle and the mic module
+        // below use the same wpctl (PipeWire) interface.
+        "on-scroll-up": "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+",
+        "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-",
+        "tooltip-format": "Volume {volume}%\nClick for the Control Center · right-click to mute · middle-click for pavucontrol"
+    },
+
+    // Notification bell  —  the count and do-not-disturb state come from
+    // Quickshell, which is the notification daemon. "interval": "once" plus
+    // "signal" is the same no-polling shape as custom/record: Quickshell sends
+    // SIGRTMIN+10 whenever the count or DND changes (services/BarHover.qml).
+    // Keep 10 clear of record's 9. Hover drops the notification panel; click
+    // toggles it. If Quickshell is down the command prints nothing and the
+    // bell disappears rather than lying.
+    "custom/notifications": {
+        "exec": "quickshell ipc call notifications bar 2>/dev/null",
+        "return-type": "json",
+        "interval": "once",
+        "signal": 10,
+        "on-click": "quickshell ipc call notifications toggle",
+        "on-click-right": "quickshell ipc call notifications dnd toggle"
+    },
+
+    "battery": {
+        // Thresholds add the .warning and .critical CSS classes at these
+        // percentages, which style.css colours amber and red. The separate
+        // ~/.local/bin/system-monitor-notify handles desktop notifications.
+        "states": {
+            "warning": 30,
+            "critical": 15
+        },
+        "format": "{capacity}% {icon}",
+        "format-charging": "{capacity}% 󰂄",
+        // Icons are picked by capacity, spread evenly across this list:
+        // 0-20% takes the first, 80-100% the last.
+        "format-icons": ["󰁺", "󰁻", "󰁼", "󰁽", "󰁾"],
+        // Same target as the status group -- the Control Center (SUPER + A).
+        "on-click": "quickshell ipc call controlcenter toggle",
+        "tooltip-format": "{capacity}% · {time}"
+    }
+}

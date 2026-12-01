@@ -17,6 +17,7 @@ return {
         "javascript",
         "typescript",
         "v",
+        "odin",
       })
     end,
   },
