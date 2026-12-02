@@ -161,6 +161,18 @@ end
 local function workspace_warp(target)
     return function()
         local from = hl.get_active_monitor()
+
+        -- Pin a relative target ("e+1") to a concrete workspace BEFORE the
+        -- switch. Everything below reads `target` again afterwards, and "e+1"
+        -- read from the new workspace is the one AFTER it: 2 -> 3 looked like
+        -- a bounced switch to 10 on the other screen, so it was dispatched a
+        -- second time from there and wrapped round to 1.
+        local target = target
+        if type(target) == "string" then
+            target = hl.get_workspace(target)
+            if not target then return end
+        end
+
         hl.dispatch(hl.dsp.focus({ workspace = target }))
 
         local to = hl.get_active_monitor()
@@ -414,10 +426,9 @@ hl.bind(mod .. " + ALT + C", hl.dsp.exec_cmd(terminal .. " --title=claude -e zsh
 -- on top of the launcher's, since neither knew the other existed.
 hl.bind(mod .. " + V", hl.dsp.exec_cmd(home .. "/.config/hypr/scripts/wofi-launch.sh clip"))
 hl.bind(mod .. " + SHIFT + V", hl.dsp.exec_cmd("code"))
--- Stash the focused window away and bring it back, on one key. Which of the
--- two a press means depends on the workspace you are standing on: if it has
--- anything stashed, the key restores the most recent one, otherwise it stashes
--- what is focused. Scoped per workspace, so it never reaches across to -- or
+-- A stack on one key: each press stashes a window from this workspace until
+-- none are left, then each press brings one back, newest first, until the
+-- stack is empty. Scoped per workspace, so it never reaches across to -- or
 -- drags your focus over to -- something you hid somewhere else.
 hl.bind(mod .. " + SHIFT + A", hl.dsp.exec_cmd(home .. "/.config/hypr/scripts/toggle-minimize.sh"))
 hl.bind(mod .. " + ALT + SPACE", hl.dsp.exec_cmd(home .. "/.config/hypr/scripts/toggle-waybar.sh"))

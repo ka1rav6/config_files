@@ -541,7 +541,8 @@ ShellRoot {
 
         // The bar pill (custom/media in waybar), signalled by BarHover on
         // SIGRTMIN+11. Empty text hides it: nothing is shown unless a track is
-        // actually playing or paused -- see Media.shown.
+        // actually playing or paused, and something played in the last 15
+        // minutes -- see Media.shown.
         function bar(): string {
             if (!Media.shown || !Settings.features.music) return JSON.stringify({ text: "" });
             const t = Media.title.length > 18 ? Media.title.slice(0, 17) + "\u2026" : Media.title;

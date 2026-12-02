@@ -393,12 +393,21 @@ local function spawn_pending(app)
     return true
 end
 
---- Spawn the app directly onto its hidden special workspace. `silent` keeps
---- focus where it is, so a login-time spawn never steals the screen.
-local function spawn(app)
+--- Spawn the app directly onto its special workspace. Hidden unless `shown`:
+--- `silent` keeps focus where it is, so a login-time spawn never steals the
+--- screen. But a silent map hands focus back to the regular window, and that
+--- CLOSES a special workspace that is already up -- so a spawn made in order to
+--- show the scratchpad must not be silent.
+---
+--- The token has to go for the same reason. Hyprland stamps the workspace you
+--- were on at launch into the environment, and a window that maps anywhere else
+--- is treated as silent, whatever the rule says. The scratchpad is only shown
+--- just after the spawn, so the stamp never matches.
+local function spawn(app, shown)
     _scratchpad_pending_spawns[app.id] = os.time()
     save_pending_spawns()
-    hl.dispatch(hl.dsp.exec_cmd(app.command, { workspace = "special:" .. app.workspace .. " silent" }))
+    local command = (shown and "env -u HL_INITIAL_WORKSPACE_TOKEN " or "") .. app.command
+    hl.dispatch(hl.dsp.exec_cmd(command, { workspace = "special:" .. app.workspace .. (shown and "" or " silent") }))
 end
 
 --- The scratchpad currently in your way on the focused monitor, as
@@ -456,7 +465,7 @@ function scratchpads.toggle(id)
         if #windows_of(app) > 0 then
             adopt_strays(app)
         elseif not spawn_pending(app) then
-            spawn(app)
+            spawn(app, true)
         end
         -- The third case -- no window, but a spawn already on its way -- does
         -- nothing on purpose. Toggling the still-empty workspace below is the
@@ -745,3 +754,88 @@ _scratchpad_stray_subscription = hl.on("window.open", function(window)
     clear_pending_spawn(window)
     scratchpads.evict_stray(window)
 end)
+
+-- ---------------------------------------------------------------------------
+-- A showing scratchpad owns the keyboard on its monitor
+-- ---------------------------------------------------------------------------
+--
+-- follow_mouse only moves focus when the pointer is over a window, and around a
+-- floating scratchpad there is nothing to be over: regular windows behind a
+-- special workspace do not take focus. So coming back from the other screen, or
+-- closing a launcher, left the keyboard somewhere else until the pointer was
+-- dragged onto the panel itself. Instead: whenever focus could have gone astray,
+-- and the focused monitor is showing a scratchpad, focus the scratchpad.
+
+local function hold_focus()
+    local monitor = hl.get_active_monitor()
+    if monitor == nil then
+        return
+    end
+
+    local active = hl.get_active_window()
+    local special = monitor.active_special_workspace
+
+    if special ~= nil then
+        local app = scratchpads.by_workspace_name(special.name)
+        if app == nil or (active and active.workspace and active.workspace.name == special.name) then
+            return
+        end
+
+        local target = special.last_window
+        if target == nil then
+            for _, window in ipairs(windows_of(app)) do
+                if window.workspace and window.workspace.name == special.name then
+                    target = window
+                    break
+                end
+            end
+        end
+        if target ~= nil then
+            hl.dispatch(hl.dsp.focus({ window = target }))
+        end
+        return
+    end
+
+    -- No scratchpad here, but the keyboard is still in one on another monitor:
+    -- the pointer came across onto a gap or the bar, so hand focus over too.
+    if
+        active
+        and active.workspace
+        and scratchpads.by_workspace_name(active.workspace.name)
+        and active.monitor
+        and active.monitor.id ~= monitor.id
+    then
+        local last = monitor.active_workspace and monitor.active_workspace.last_window
+        if last ~= nil then
+            hl.dispatch(hl.dsp.focus({ window = last }))
+        end
+    end
+end
+
+-- Deferred to the next tick: these events fire from INSIDE Hyprland's own focus
+-- change, which would finish afterwards and overwrite whatever we set here.
+local hold_pending = false
+local function hold_focus_soon()
+    if hold_pending then
+        return
+    end
+    hold_pending = true
+    hl.timer(function()
+        hold_pending = false
+        hold_focus()
+    end, { timeout = 10, type = "oneshot" })
+end
+
+-- Global, and removed first, for the same reason as the subscription above.
+for _, subscription in ipairs(_scratchpad_focus_subscriptions or {}) do
+    pcall(function()
+        subscription:remove()
+    end)
+end
+
+_scratchpad_focus_subscriptions = {
+    hl.on("monitor.focused", hold_focus_soon),
+    hl.on("workspace.special_active", hold_focus_soon),
+    hl.on("window.active", hold_focus_soon),
+    hl.on("window.open", hold_focus_soon),
+}

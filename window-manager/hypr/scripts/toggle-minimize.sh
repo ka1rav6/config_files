@@ -3,9 +3,11 @@
 # SUPER + SHIFT + A -- stash the focused window away, and bring it back, on one
 # key.
 #
-# Semantics, a LIFO stash toggle:
-#   * this workspace has stashed windows -> restore the most recent one
-#   * otherwise                          -> stash the focused window
+# Semantics, a stack per workspace:
+#   * stash one window per press until the workspace is empty
+#   * then restore one per press, most recent first, until the stack is empty
+# PHASE remembers which workspaces are on the way back, so a restored window is
+# not stashed again by the very next press.
 #
 # The scoping is the load-bearing part. Every stashed window is recorded
 # together with the workspace it was hidden *from*, and a press only ever looks
@@ -21,10 +23,10 @@
 # ---------------------------------------------------------------------------
 # SUBCOMMANDS
 #
-#   (none) | toggle    the LIFO toggle described above. This is what
-#                      SUPER + SHIFT + A has always run, and its behaviour is
-#                      unchanged -- the argument handling below is additive.
+#   (none) | toggle    the stack described above, what SUPER + SHIFT + A runs.
 #   stash [address]    always hide. Never restores, whatever is on the stack.
+#                      The next toggle press then restores, as the minimize
+#                      button's notification promises.
 #   restore            always restore. Never hides.
 #
 # `stash` exists for the yellow dot in the window-control cluster
@@ -54,7 +56,21 @@ esac
 
 STATE="$HOME/.cache/hyprland-minimized-windows"
 mkdir -p "$(dirname "$STATE")"
-touch "$STATE"
+PHASE="$HOME/.cache/hyprland-minimized-phase"
+touch "$STATE" "$PHASE"
+
+# One press at a time: mashing the key must not run two copies over the state.
+exec 9>"$STATE.lock"
+flock -w 5 9 || exit 0
+
+restoring() { grep -qxF -- "$current_ws" "$PHASE"; }
+set_restoring() { restoring || printf '%s\n' "$current_ws" >>"$PHASE"; }
+clear_restoring() {
+    local kept
+    kept=$(grep -vxF -- "$current_ws" "$PHASE")
+    printf '%s' "${kept:+$kept
+}" >"$PHASE"
+}
 
 # The *real* workspace of the focused monitor. Deliberately not the focused
 # window's workspace: while a scratchpad is showing, that would be
@@ -64,9 +80,11 @@ if [ -z "$current_ws" ] || [ "$current_ws" = "null" ]; then
     exit 0
 fi
 
-# Drop entries whose window was closed while it was stashed, so a dead address
-# can never shadow a live one further down the stack.
-live=$(hyprctl clients -j | jq -r '.[].address')
+# Drop entries whose window was closed -- or pulled back out some other way --
+# while it was stashed, so a dead address can never shadow a live one further
+# down the stack.
+clients=$(hyprctl clients -j)
+live=$(jq -r '.[] | select(.workspace.name == "special:minimized") | .address' <<<"$clients")
 pruned=$(mktemp)
 while IFS='|' read -r address ws_name; do
     [ -z "$address" ] && continue
@@ -81,10 +99,31 @@ mv "$pruned" "$STATE"
 # a named workspace is free to contain regex metacharacters.
 line=$(awk -F'|' -v ws="$current_ws" '$2 == ws { n = NR } END { if (n) print n }' "$STATE")
 
+# What a toggle press would stash: the focused window if it is on this
+# workspace, else the most recently focused one that is. Pinned windows are on
+# every workspace, so they never count.
+candidate=$(jq -r --arg ws "$current_ws" '
+    [.[] | select(.workspace.name == $ws and .mapped and (.hidden | not) and (.pinned | not))]
+    | sort_by(.focusHistoryID) | first | .address // empty' <<<"$clients")
+
+# Which half of the stack a toggle press is.
+action="$mode"
+if [ "$mode" = "toggle" ]; then
+    if [ -z "$line" ]; then
+        clear_restoring
+        action=stash
+    elif [ -z "$candidate" ] || restoring; then
+        set_restoring
+        action=restore
+    else
+        action=stash
+    fi
+fi
+
 # ---------------------------------------------------------------------------
-# Something stashed here -> restore it
+# Restore the top of this workspace's stack
 # ---------------------------------------------------------------------------
-if [ -n "$line" ] && [ "$mode" != "stash" ]; then
+if [ -n "$line" ] && [ "$action" = "restore" ]; then
     address=$(sed -n "${line}p" "$STATE" | cut -d'|' -f1)
 
     # Workspace selector: numbers stay bare, named ones need the name: prefix.
@@ -105,17 +144,19 @@ hl.dispatch(hl.dsp.focus({ window = w }))
 for _, monitor in ipairs(hl.get_monitors()) do
     local shown = monitor.active_special_workspace
     if shown ~= nil and shown.name == \"special:minimized\" then
-        monitor:set_special_workspace(\"\")
+        monitor:set_special_workspace(nil)
     end
 end
 " >/dev/null
 
     sed -i "${line}d" "$STATE"
+    # Stack empty: the next press starts stashing again.
+    awk -F'|' -v ws="$current_ws" '$2 == ws { f = 1 } END { exit !f }' "$STATE" || clear_restoring
     exit 0
 fi
 
 # ---------------------------------------------------------------------------
-# Nothing stashed here -> stash the window
+# Stash a window
 # ---------------------------------------------------------------------------
 
 # `restore` asked for a restore and there was nothing to restore. Falling
@@ -133,6 +174,21 @@ if [ -n "$target_address" ]; then
     [ -z "$window" ] && exit 0
 else
     window=$(hyprctl activewindow -j)
+    # Stashing can leave focus nowhere, on another monitor's window, or on the
+    # window just hidden (special:minimized). Keep working through THIS
+    # workspace instead -- but a focused scratchpad is left to the special:*
+    # check below, which ignores the press.
+    if [ "$mode" = "toggle" ]; then
+        case "$(jq -r '.workspace.name // ""' <<<"$window")" in
+        special:minimized) use_candidate=1 ;;
+        special:*) use_candidate=0 ;;
+        *) use_candidate=1 ;;
+        esac
+        if [ "$use_candidate" = 1 ]; then
+            [ -z "$candidate" ] && exit 0
+            window=$(jq -c --arg a "$candidate" 'first(.[] | select(.address == $a))' <<<"$clients")
+        fi
+    fi
 fi
 
 address=$(echo "$window" | jq -r '.address')
@@ -150,6 +206,9 @@ special:*) exit 0 ;;
 esac
 
 echo "$address|$ws_name" >>"$STATE"
+if [ "$mode" = "stash" ]; then
+    set_restoring
+fi
 
 # Unfullscreen (if needed) and hide the focused window in ONE atomic, strictly
 # ordered Lua chunk, so IPC can never reorder the steps. Remaining tiled
@@ -163,9 +222,11 @@ echo "$address|$ws_name" >>"$STATE"
 # toggled it off. Clearing it per-monitor puts it back out of sight; the window
 # stays parked there, it is just no longer on screen.
 #
-# monitor:set_special_workspace("") rather than the toggle_special dispatcher
+# monitor:set_special_workspace(nil) rather than the toggle_special dispatcher
 # because the dispatcher only ever acts on the FOCUSED monitor, and on a
 # two-monitor setup the stash can surface on the other one.
+# nil, not "": as of Hyprland 0.57 the empty string names the unnamed special
+# workspace and SHOWS it, an empty overlay that swallowed the next press.
 # The window is selected by address rather than by hl.get_active_window(), so an
 # explicit `stash <address>` cannot hide whatever happens to be focused at the
 # moment the chunk runs. The focus dispatch in front of it is what makes the
@@ -182,7 +243,7 @@ hl.dispatch(hl.dsp.window.move({ workspace = \"special:minimized\", silent = tru
 for _, monitor in ipairs(hl.get_monitors()) do
     local shown = monitor.active_special_workspace
     if shown ~= nil and shown.name == \"special:minimized\" then
-        monitor:set_special_workspace(\"\")
+        monitor:set_special_workspace(nil)
     end
 end
 " >/dev/null

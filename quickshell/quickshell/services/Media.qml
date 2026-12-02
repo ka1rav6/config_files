@@ -64,11 +64,22 @@ Singleton {
     // Is there something to show in the bar? A player existing is not enough:
     // a browser keeps an MPRIS player for every tab that ever had a media
     // session, stopped and with no track, long after the music ended. Only a
-    // loaded track that is playing or paused counts.
-    readonly property bool shown: root.available && root.title !== ""
+    // loaded track that is playing or paused counts -- and not once nothing
+    // has played for idleTimeout.
+    readonly property bool shown: root.available && root.title !== "" && !root.idle
         && root.player.playbackState !== MprisPlaybackState.Stopped
 
+    readonly property int idleTimeout: 15 * 60 * 1000
+    property bool idle: false
+
+    Timer {
+        interval: root.idleTimeout
+        running: !root.playing
+        onTriggered: root.idle = true
+    }
+
     onPlayingChanged: {
+        if (root.playing) root.idle = false;
         if (root.playing && root.player)
             root.lastActiveName = root.player.dbusName;
     }

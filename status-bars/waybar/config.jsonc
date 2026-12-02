@@ -384,7 +384,8 @@
     // which showed any player that merely existed -- a browser keeps one per
     // tab that ever played anything -- and could stick on a track long after
     // its player had gone. Quickshell's Media.shown is the rule now: a loaded
-    // track that is playing or paused, and nothing else. Empty text hides it.
+    // track that is playing or paused, and nothing else -- and it goes away
+    // once nothing has played for 15 minutes. Empty text hides it.
     //
     // FIXED WIDTH, ON PURPOSE. The title is capped at 18 characters (in
     // shell.qml, `media` bar()) and #custom-media has a matching min-width in
