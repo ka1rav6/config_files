@@ -17,7 +17,7 @@ import qs
 // IT DRIVES theme-switch, IT DOES NOT REPLACE IT  (same rule as ThemeCatalogue)
 //   Reading options is `theme-switch --matugen --json`. Changing one is
 //   `theme-switch --matugen <value>`, which persists it AND re-applies the
-//   active theme in the same run -- so a change here rethemes ghostty, waybar,
+//   active theme in the same run -- so a change here rethemes kitty, waybar,
 //   mako, GTK and this shell in one pass, exactly as the CLI would. Nothing in
 //   this file knows what a colour is.
 //

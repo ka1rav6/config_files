@@ -117,3 +117,29 @@ autocmd("VimLeavePre", {
         end
     end,
 })
+
+-- ==========================================
+-- Tell kitty when Neovim has the window
+-- ==========================================
+-- kitty.conf passes <C-S-k> and <C-S-l> through while IS_NVIM is set, because
+-- stock kitty would keep them for itself. This file runs on VeryLazy, after
+-- VimEnter, so the first set happens here rather than in an autocmd.
+if vim.env.KITTY_WINDOW_ID and not vim.env.TMUX then
+    local function kitty_var(value)
+        io.stdout:write("\27]1337;SetUserVar=IS_NVIM" .. value .. "\7")
+    end
+
+    kitty_var("=MQ==")
+    autocmd("VimResume", {
+        group = augroup("kitty_var_set"),
+        callback = function()
+            kitty_var("=MQ==")
+        end,
+    })
+    autocmd({ "VimLeave", "VimSuspend" }, {
+        group = augroup("kitty_var_clear"),
+        callback = function()
+            kitty_var("")
+        end,
+    })
+end

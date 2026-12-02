@@ -62,7 +62,7 @@ menu of what follows it.
 | Key | Action |
 | --- | --- |
 | `Super` + `E` | Yazi as a **scratchpad** — floating, centred, 1400×850, on its own hidden workspace |
-| `Super` + `Alt` + `E` | Yazi in a fresh **tiled** Ghostty window |
+| `Super` + `Alt` + `E` | Yazi in a fresh **tiled** kitty window |
 | `Super` + `Shift` + `E` | Nautilus |
 
 `Super`+`E` is one long-lived instance, toggled in and out exactly like the
@@ -402,7 +402,7 @@ nvim yazi's own window and you cannot browse again until you quit it.
 | `.pdf` | sioyek |
 | `.md` `.markdown` `.mdown` `.mkd` | ghostwriter |
 | `.doc` `.docx` `.ppt` `.pptx` `.xls` `.xlsx` | Google Chrome |
-| anything else | `$EDITOR` (nvim) in a new Ghostty |
+| anything else | `$EDITOR` (nvim) in a new kitty |
 
 Adding a type is one line in the `case` block of that script. Selecting several
 code files and pressing `o` gives you **one** editor with all of them as

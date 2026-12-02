@@ -2,7 +2,7 @@
 -- nvim's half of theme-switch.
 -- =============================================================================
 -- nvim was the one application on this desktop that visibly did not follow a
--- theme switch: everything else -- ghostty, waybar, wofi, mako, btop, tmux, the
+-- theme switch: everything else -- kitty, waybar, wofi, mako, btop, tmux, the
 -- window borders, the shell -- repainted, and the editor sitting in the middle
 -- of the screen kept its old colours until it was restarted.
 --

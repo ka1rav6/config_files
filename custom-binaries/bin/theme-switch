@@ -10,7 +10,7 @@ Usage:
 Normally driven by the Justfile:  just theme <name>
 
 WHAT IT TOUCHES
-    ~/.config/ghostty/config        terminal colours
+    ~/.config/kitty/current-theme.conf  terminal colours
     ~/.config/bat/config            `bat` syntax highlighting
     ~/.config/btop/btop.conf        system monitor
     ~/.config/waybar/style.css      status bar
@@ -25,7 +25,7 @@ HOW IT IS SAFE
     padding, comments, keybindings -- is untouched. If a marker is missing the
     file is skipped with a warning rather than being guessed at.
 
-    ghostty/bat/btop are single-line settings rather than blocks, so those are
+    bat/btop are single-line settings rather than blocks, so those are
     matched by key name.
 
 ADDING A THEME
@@ -75,11 +75,11 @@ AUTO_STATE = CFG / "current-theme-auto.json"
 # --------------------------------------------------------------------------
 # Theme definitions
 #
-#   ghostty / bat / btop  names of the theme inside each of those programs.
-#       `ghostty +list-themes`, `bat --list-themes`, `ls /usr/share/btop/themes`
+#   bat / btop  names of the theme inside each of those programs.
+#       `bat --list-themes`, `ls /usr/share/btop/themes`
 #       bat has only ~23 themes, so several entries use "ansi", which tells bat
 #       to use the terminal's own 16 colours -- i.e. it inherits whatever
-#       ghostty theme is active and always matches automatically.
+#       kitty theme is active and always matches automatically.
 #
 #   bg/surface/surface2/border/text/muted   greys, dark to light
 #   a1  primary accent   (normal / good / focused)
@@ -89,7 +89,6 @@ AUTO_STATE = CFG / "current-theme-auto.json"
 THEMES = {
     "mint": {
         "desc": "the original custom palette — mint/amber/coral on near-black",
-        "ghostty": "mint",
         "bat": "ansi",
         "btop": "adapta",
         "bg": "#121418",
@@ -104,7 +103,6 @@ THEMES = {
     },
     "catppuccin": {
         "desc": "Catppuccin Mocha — soft pastels on warm dark purple",
-        "ghostty": "Catppuccin Mocha",
         "bat": "ansi",
         "btop": "tokyo-night",
         "bg": "#1e1e2e",
@@ -119,7 +117,6 @@ THEMES = {
     },
     "tokyonight": {
         "desc": "TokyoNight Night — deep blue, high contrast",
-        "ghostty": "TokyoNight Night",
         "bat": "ansi",
         "btop": "tokyo-night",
         "bg": "#1a1b26",
@@ -134,7 +131,6 @@ THEMES = {
     },
     "gruvbox": {
         "desc": "Gruvbox Dark — warm retro earth tones",
-        "ghostty": "Gruvbox Dark",
         "bat": "gruvbox-dark",
         "btop": "gruvbox_dark_v2",
         "bg": "#282828",
@@ -149,7 +145,6 @@ THEMES = {
     },
     "nord": {
         "desc": "Nord — cool arctic blue-grey, low contrast",
-        "ghostty": "Nord",
         "bat": "Nord",
         "btop": "nord",
         "bg": "#2e3440",
@@ -164,7 +159,6 @@ THEMES = {
     },
     "dracula": {
         "desc": "Dracula — vivid neon on dark violet",
-        "ghostty": "Dracula",
         "bat": "Dracula",
         "btop": "dracula",
         "bg": "#282a36",
@@ -179,7 +173,6 @@ THEMES = {
     },
     "everforest": {
         "desc": "Everforest Dark Hard — muted forest green, easy on the eyes",
-        "ghostty": "Everforest Dark Hard",
         "bat": "ansi",
         "btop": "everforest-dark-hard",
         "bg": "#2b3339",
@@ -194,7 +187,6 @@ THEMES = {
     },
     "rosepine": {
         "desc": "Rose Pine — muted rose and pine on deep plum",
-        "ghostty": "Rose Pine",
         "bat": "ansi",
         "btop": "horizon",
         "bg": "#191724",
@@ -209,7 +201,6 @@ THEMES = {
     },
     "kanagawa": {
         "desc": "Kanagawa Wave — ink-wash palette, muted and warm",
-        "ghostty": "Kanagawa Wave",
         "bat": "ansi",
         "btop": "tokyo-storm",
         "bg": "#1f1f28",
@@ -256,7 +247,7 @@ def mix(h1, h2, t):
 # Derives the same nine colours every other theme defines, from the current
 # wallpaper, and then feeds them through the exact same apply() path. That is
 # the whole design: this is a PALETTE GENERATOR, not a second theme system.
-# Nothing downstream -- waybar, Hyprland, Quickshell, ghostty -- can tell
+# Nothing downstream -- waybar, Hyprland, Quickshell, kitty -- can tell
 # whether the nine colours it received were hand-picked or extracted.
 #
 # HOW THE ACCENTS ARE CHOSEN
@@ -699,10 +690,10 @@ def palette_from_matugen(source, is_image=True, base_theme="mint"):
             f"{contrast_ratio(lifted, bg_rgb):.1f}:1 (floor {target})"
         )
 
-    # ghostty, bat and btop take a theme NAME, not colours, so the closest
+    # kitty, bat and btop take a theme NAME, not colours, so the closest
     # built-in still has to be chosen by hue -- matugen has nothing to say here.
     nearest = _nearest_builtin(palette["a1"])
-    palette["ghostty"] = THEMES[nearest]["ghostty"]
+    palette["kitty"] = nearest
     palette["bat"] = THEMES[nearest]["bat"]
     palette["btop"] = THEMES[nearest]["btop"]
     palette["desc"] = (
@@ -901,12 +892,12 @@ def palette_from_wallpaper_legacy(image_path, base_theme="mint"):
     palette["a1"], palette["a2"], palette["a3"] = accent_hex
 
     # --- the apps that need a NAMED theme, not colours --------------------
-    # ghostty, bat and btop are configured by theme name, so `auto` has to pick
+    # kitty, bat and btop are configured by theme name, so `auto` has to pick
     # the closest built-in rather than hand them hex. Nearest is measured by
     # hue distance from the generated primary accent to each theme's, which
     # keeps the terminal in the same colour family as the desktop.
     nearest = _nearest_builtin(palette["a1"])
-    palette["ghostty"] = THEMES[nearest]["ghostty"]
+    palette["kitty"] = nearest
     palette["bat"] = THEMES[nearest]["bat"]
     palette["btop"] = THEMES[nearest]["btop"]
     palette["desc"] = f"derived from {Path(image_path).name}"
@@ -1201,16 +1192,28 @@ setw -g clock-mode-colour "{t["a1"]}"
         )
     )
 
-    # --- ghostty / bat / btop (single-line settings) --------------------
-    out.append(patch_key(CFG / "ghostty/config", "theme", t["ghostty"]))
+    # --- kitty ----------------------------------------------------------
+    # One file per theme in ~/.config/kitty/themes, named after the THEMES key.
+    # `auto` sets "kitty" to the nearest one; a named theme is its own key.
+    kitty_theme = t.get("kitty", name)
+    if (CFG / f"kitty/themes/{kitty_theme}.conf").exists():
+        (CFG / "kitty/current-theme.conf").write_text(
+            "# Written by ~/.local/bin/theme-switch -- run `just theme <name>` "
+            "instead of editing.\n"
+            f"include themes/{kitty_theme}.conf\n"
+        )
+        out.append(f"themed: {CFG / 'kitty/current-theme.conf'}")
+    else:
+        out.append(f"SKIPPED (no kitty theme '{kitty_theme}')")
 
+    # --- bat / btop (single-line settings) ------------------------------
     bat_cfg = CFG / "bat/config"
     bat_cfg.parent.mkdir(parents=True, exist_ok=True)
     bat_cfg.write_text(
         "# Generated by ~/.local/bin/theme-switch — `just theme <name>` rewrites it.\n"
         "#\n"
         '# "ansi" means: use the terminal\'s own 16 colours, so bat inherits\n'
-        "# whatever ghostty theme is active and always matches. Named themes give\n"
+        "# whatever kitty theme is active and always matches. Named themes give\n"
         "# finer-grained syntax colours where bat ships one.\n"
         "# List them with:  bat --list-themes\n"
         f'--theme="{t["bat"]}"\n'
@@ -1351,6 +1354,9 @@ def reload_all():
     switches where SIGUSR2 actually killed the bar, and was then repaired
     invisibly by the next monitor hotplug or SUPER+ALT+SPACE.
     """
+    # kitty re-reads its config, theme included, on SIGUSR1.
+    subprocess.run(["pkill", "-USR1", "-x", "kitty"], check=False, capture_output=True)
+
     if _running("waybar"):
         subprocess.run(
             ["killall", "-SIGUSR2", "waybar"], check=False, capture_output=True
@@ -1410,7 +1416,6 @@ REQUIRED_MARKERS = [
     (str(TMUX_CONF), "THEME:START"),
 ]
 REQUIRED_KEYS = [
-    ("ghostty/config", "theme"),
     ("btop/btop.conf", "color_theme"),
 ]
 
@@ -1617,8 +1622,7 @@ def main():
     reload_all()
 
     print(f"\nDone. Active theme: {arg}")
-    print("Ghostty does not hot-reload the theme: press Ctrl+Shift+, in an open")
-    print("window, or open a new one. btop picks it up on next launch.")
+    print("btop picks it up on next launch.")
     if problems:
         print("\nWarnings:")
         for p in problems:

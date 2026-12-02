@@ -73,7 +73,7 @@ import qs
 //   released too, so the FFT process stops as well.
 //
 //   Floating windows do NOT suppress it: they leave the desktop showing around
-//   them, and the scratchpad terminals are translucent Ghostty with blur, so
+//   them, and the scratchpad terminals are translucent kitty with blur, so
 //   the visualiser genuinely is visible through them.
 // -----------------------------------------------------------------------------
 

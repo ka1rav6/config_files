@@ -2,12 +2,12 @@
 # vim:fileencoding=utf-8
 
 # ── Palette ────────────────────────────────────────────────────────────────
-# Pulled from the two things yazi sits between: Ghostty's "Adventure" palette
+# Pulled from the two things yazi sits between: the terminal's old "Adventure" palette
 # and waybar's style.css. Keeping them in sync means yazi reads as part of the
 # desktop rather than as a program running inside it.
 #
 #   ink      #14211f   waybar's on-mint foreground (@mint pill text)
-#   base     #040404   Ghostty background (rendered at 0.65 opacity)
+#   base     #040404   terminal background (rendered at 0.65 opacity)
 #   surface  #1b1f26   one step up from waybar's @bar-bg, for inset blocks
 #   line     #2a2f36   borders, rules, separators
 #   faint    #4a515b   disabled / ignored

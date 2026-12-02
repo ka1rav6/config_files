@@ -148,5 +148,5 @@ run = "vlc"
 # %d keeps the new terminal in the directory you were browsing, so :e and :find
 # resolve against the right place.
 [default]
-run   = "ghostty --working-directory=%d -e ${EDITOR:-nvim} %f"
+run   = "${HOME}/.local/kitty.app/bin/kitty --working-directory=%d -e ${EDITOR:-nvim} %f"
 batch = true

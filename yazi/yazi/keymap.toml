@@ -116,12 +116,12 @@ on   = [ "g", "y" ]
 run  = "cd ~/.config/yazi"
 desc = "Go to ~/.config/yazi"
 
-# ── Open the current directory in a new Ghostty window ────────────────────
+# ── Open the current directory in a new kitty window ──────────────────────
 # `!` above stays put: that one blocks yazi and hands you a shell in place.
 # This one is non-blocking -- yazi keeps running while the window spawns.
 [[mgr.prepend_keymap]]
 on   = "<C-Enter>"
-run  = 'shell "ghostty --working-directory=." --orphan'
+run  = 'shell "$HOME/.local/kitty.app/bin/kitty --working-directory=." --orphan'
 desc = "Open this directory in a new terminal"
 
 # ── Opening files: `o` spawns, `O` opens in place ─────────────────────────
@@ -129,7 +129,7 @@ desc = "Open this directory in a new terminal"
 # The default pair is `o` = open with the first matching rule, `O` = open
 # interactively. Both are shifted one slot to the right here:
 #
-#   o  ->  open the hovered FILE in its own new Ghostty window
+#   o  ->  open the hovered FILE in its own new kitty window
 #   O  ->  the old `o` -- open with the first matching rule, in place
 #
 # Nothing is actually lost: interactive open (the old `O`) is still on

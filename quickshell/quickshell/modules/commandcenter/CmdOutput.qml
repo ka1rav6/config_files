@@ -14,7 +14,7 @@ import qs
 //   launcher, and an output pane that could be typed into would be a shell by
 //   the back door. This also means nothing here needs a terminal window --
 //   which was the point of the whole exercise: `just portal-check` previously
-//   required opening ghostty, and now it does not.
+//   required opening a terminal, and now it does not.
 //
 // stderr IS SHOWN SEPARATELY AND FIRST
 //   Several of these scripts print progress to stdout and the actual problem to

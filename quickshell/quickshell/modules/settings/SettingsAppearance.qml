@@ -10,7 +10,7 @@ import qs
 //
 // IT DRIVES theme-switch, IT DOES NOT REPLACE IT
 //   Picking a theme here runs `theme-switch <name>`, exactly as the Justfile
-//   recipe does. That one command rethemes ghostty, bat, btop, waybar, wofi,
+//   recipe does. That one command rethemes kitty, bat, btop, waybar, wofi,
 //   wlogout, mako, tmux, the Hyprland border gradient AND Quickshell -- so the
 //   GUI cannot possibly leave the desktop half-themed, and the CLI cannot
 //   possibly disagree with the GUI. There is one source of truth and it is not

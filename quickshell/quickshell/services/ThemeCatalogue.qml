@@ -15,7 +15,7 @@ import qs
 //
 // APPLYING GOES THROUGH theme-switch, NOT THROUGH THIS FILE
 //   `apply()` runs the same command the Justfile does. That is the whole
-//   design: theme-switch rethemes ghostty, bat, btop, waybar, wofi, wlogout,
+//   design: theme-switch rethemes kitty, bat, btop, waybar, wofi, wlogout,
 //   mako, tmux, the Hyprland border gradient and Quickshell in one pass, with
 //   its own marker-block safety and its own verification. Reimplementing any
 //   part of that here would create a second source of truth and a way for the

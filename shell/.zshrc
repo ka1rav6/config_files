@@ -351,7 +351,7 @@ function y() {
 #     anything the list does not cover (a script, an ad-hoc pipeline).
 #
 # Rendering is mako's job (~/.config/mako/config): the app-name="Build" rule
-# there makes a click focus the Ghostty window, and urgency=critical — which
+# there makes a click focus the kitty window, and urgency=critical — which
 # failures use — keeps the notification up until you dismiss it.
 
 zmodload -i zsh/datetime   # defines $EPOCHSECONDS, used for the elapsed time
@@ -516,7 +516,7 @@ export LESS="-RF"
 # --- Autosuggestion appearance -----------------------------------------------
 # The grey used for the ghost text from zsh-autosuggestions. 8 is the terminal's
 # "bright black"; raise toward 10-12 if it is too dim to read against the
-# Ghostty background, lower it if the suggestion is distracting.
+# kitty background, lower it if the suggestion is distracting.
 ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="fg=8"
 # Suggest from history only. The default also runs the completion engine, which
 # is noticeably slower on every keystroke in a large repository.

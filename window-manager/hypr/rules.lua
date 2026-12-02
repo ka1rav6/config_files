@@ -117,13 +117,13 @@ scratchpads.register_rules()
 -- Blur scoping.
 --
 -- Blur is the compositor's most expensive effect, and it is only ever *visible*
--- through a translucent window. The only translucent windows here are Ghostty
--- (background-opacity 0.65 in ~/.config/ghostty/config), so everything else is
+-- through a translucent window. The only translucent windows here are kitty
+-- (background_opacity 0.65 in ~/.config/kitty/kitty.conf), so everything else is
 -- opted out and the GPU stops blurring behind surfaces you cannot see through.
 --
 -- This is done as catch-all + exception rather than one clever regex because
 -- Hyprland's regex engine does NOT support negative lookahead -- a
--- "^(?!...ghostty$).*$" pattern silently matches nothing. A later rule DOES
+-- "^(?!...kitty$).*$" pattern silently matches nothing. A later rule DOES
 -- override an earlier one for the same property, so the order of these two
 -- matters: the exception has to come second.
 hl.window_rule({
@@ -134,8 +134,8 @@ hl.window_rule({
 
 hl.window_rule({
     name = "blur-translucent-terminals",
-    -- All three Ghostty flavours: the ordinary one, plus the two scratchpads.
-    match = { class = "^com\\.(mitchellh|scratchpad|yazi)\\.ghostty$" },
+    -- All three kitty flavours: the ordinary one, plus the two scratchpads.
+    match = { class = "^(kitty|com\\.(scratchpad|yazi)\\.kitty)$" },
     no_blur = false,
 })
 
@@ -166,7 +166,7 @@ hl.window_rule({
 })
 
 -- Blur the desktop shell surfaces, so the bar, the launcher and notifications
--- sit on the wallpaper the same way Ghostty does instead of reading as flat
+-- sit on the wallpaper the same way kitty does instead of reading as flat
 -- rectangles pasted on top of it.
 --
 -- Worth knowing: blurring a *fully opaque* layer is invisible and pure wasted

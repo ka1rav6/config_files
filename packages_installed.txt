@@ -61,7 +61,6 @@ gcc-15-multilib
 gcc-multilib
 gcc-riscv64-unknown-elf
 gh
-ghostty
 ghostwriter
 git
 git-delta

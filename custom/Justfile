@@ -152,7 +152,7 @@ loud VOL=MAXVOL:
     wpctl set-volume @DEFAULT_AUDIO_SINK@ {{VOL}}%
 
 # --- Theming ----------------------------------------------------------------
-# Retheme the entire desktop in one step: ghostty, bat, btop, waybar, wofi,
+# Retheme the entire desktop in one step: kitty, bat, btop, waybar, wofi,
 # wlogout, mako, tmux, GTK3, GTK4/libadwaita, the Hyprland border gradient and
 # Quickshell -- plus the freedesktop portal, which carries the theme into
 # Chromium, VS Code, Electron and every Flatpak.

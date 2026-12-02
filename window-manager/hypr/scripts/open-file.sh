@@ -11,7 +11,7 @@
 # Adding a type is one line in the case block below.
 #
 # ---------------------------------------------------------------------------
-# Why this script exists at all, rather than a bare `ghostty -e nvim <file>`:
+# Why this script exists at all, rather than a bare `kitty -e nvim <file>`:
 #
 # yazi normally runs inside the SUPER+E scratchpad, and Hyprland maps a newly
 # created window onto the *active* workspace -- which, while a special workspace
@@ -112,5 +112,5 @@ done
 if [ "$#" -gt 0 ]; then
     # yazi runs this with the cwd already set to the directory being browsed,
     # so the new terminal inherits the right working directory.
-    spawn ghostty --working-directory="$PWD" -e "${EDITOR:-nvim}" "$@"
+    spawn "$HOME/.local/kitty.app/bin/kitty" --working-directory="$PWD" -e "${EDITOR:-nvim}" "$@"
 fi

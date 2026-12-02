@@ -1,21 +1,20 @@
 [Desktop Entry]
-# Opens files in terminal Neovim inside a Ghostty window. It is the default
+# Opens files in terminal Neovim inside a kitty window. It is the default
 # handler for text and source files in ~/.config/mimeapps.list, so
 # double-clicking a .txt/.py/.rs in Nautilus, or `xdg-open file.c`, lands here.
 #
-# Terminal=false plus an explicit `ghostty -e` on purpose: with Terminal=true,
-# GLib picks the terminal itself from ~/.config/xdg-terminals.list, which names
-# GNOME Terminal rather than Ghostty.
+# Terminal=false plus an explicit `kitty -e`, so this does not depend on which
+# terminal GLib would pick for Terminal=true.
 #
 # `-e` hands each %F path to nvim as its own argument (not through a shell), so
 # filenames containing spaces open correctly; several files become one nvim
 # with several buffers.
 Type=Application
-Name=Neovim (Ghostty)
+Name=Neovim (kitty)
 GenericName=Text Editor
-Comment=Edit text files in Neovim inside a Ghostty terminal
-Exec=/snap/bin/ghostty -e nvim %F
-TryExec=/snap/bin/ghostty
+Comment=Edit text files in Neovim inside a kitty terminal
+Exec=/home/kairav/.local/kitty.app/bin/kitty -e nvim %F
+TryExec=/home/kairav/.local/kitty.app/bin/kitty
 Icon=accessories-text-editor
 Terminal=false
 Categories=Utility;TextEditor;

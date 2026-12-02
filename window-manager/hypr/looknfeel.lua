@@ -51,8 +51,8 @@ hl.config({
         },
 
         -- Blur is the single most expensive thing the compositor does, so it is
-        -- scoped down to the only windows that actually show it: Ghostty, which
-        -- runs at background-opacity 0.65. See the blur rules in rules.lua --
+        -- scoped down to the only windows that actually show it: kitty, which
+        -- runs at background_opacity 0.65. See the blur rules in rules.lua --
         -- everything else carries no_blur, so nothing is blurred behind a
         -- window you cannot see through anyway.
         blur = {
@@ -145,13 +145,13 @@ hl.config({
         -- Swallowing: when a terminal launches a GUI app, the terminal hides
         -- itself until that app exits, instead of sitting there as a dead tile.
         --
-        -- The regex is deliberately ONLY the default Ghostty class. The
-        -- scratchpads run under com.scratchpad.ghostty and com.yazi.ghostty, so
+        -- The regex is deliberately ONLY the default terminal classes. The
+        -- scratchpads run under com.scratchpad.kitty and com.yazi.kitty, so
         -- they are excluded automatically -- a scratchpad that swallowed itself
         -- would vanish off its special workspace and be very confusing to get
         -- back.
         enable_swallow = true,
-        swallow_regex = "^com\\.mitchellh\\.ghostty$",
+        swallow_regex = "^kitty$",
 
         -- Safety net for the lock screen. If hyprlock ever dies while holding
         -- the session lock -- a crash, an OOM kill, a bad config flag -- the

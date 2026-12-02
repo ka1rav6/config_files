@@ -9,7 +9,7 @@ import Quickshell.Io
 // =============================================================================
 // THIS IS NOT A SECOND THEME SYSTEM. ~/.local/bin/theme-switch remains the one
 // source of truth for what the desktop looks like; it already retheme's
-// ghostty, bat, btop, waybar, wofi, wlogout, mako, tmux and the Hyprland border
+// kitty, bat, btop, waybar, wofi, wlogout, mako, tmux and the Hyprland border
 // gradient. This file adds Quickshell as one more consumer of the same palette.
 //
 // THE CONTRACT

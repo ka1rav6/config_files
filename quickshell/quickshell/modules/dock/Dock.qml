@@ -197,9 +197,9 @@ Scope {
                 // name. It handles the common mismatches (chrome-<id>-Profile,
                 // reverse-DNS ids) that a literal lookup misses.
                 entry: DesktopEntries.heuristicLookup(cls)
-                    // Scratchpad Ghostty variants report their own classes
-                    // (com.scratchpad.ghostty, com.yazi.ghostty) which match no
-                    // desktop file; fall back to the real Ghostty entry so they
+                    // Scratchpad kitty variants report their own classes
+                    // (com.scratchpad.kitty, com.yazi.kitty) which match no
+                    // desktop file; fall back to the real kitty entry so they
                     // at least get the right icon if they ever appear.
                     || DesktopEntries.heuristicLookup(cls.replace(/^com\.[a-z]+\./, ""))
             };

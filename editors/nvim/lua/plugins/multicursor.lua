@@ -8,9 +8,9 @@
 -- Key choices (see the table in the chat answer for the VS Code equivalents):
 --   * <C-d> is NOT taken -- it stays half-page scroll (neoscroll). <C-n> and
 --     <C-S-d> both do VS Code's Ctrl+D job instead.
---   * <C-A-Down>/<C-A-Up> (VS Code's add-cursor-below/above) is swallowed by
---     Ghostty's goto_split, so <C-Down>/<C-Up> are used.
---   * The <C-S-*> bindings need the kitty keyboard protocol, which Ghostty +
+--   * <C-A-Down>/<C-A-Up> (VS Code's add-cursor-below/above) was swallowed by
+--     the previous terminal, so <C-Down>/<C-Up> are used.
+--   * The <C-S-*> bindings need the kitty keyboard protocol, which kitty +
 --     Neovim 0.12 negotiate automatically. Over plain SSH or in a terminal
 --     without it they collapse onto their unshifted twin -- if <C-S-d> ever
 --     page-scrolls, that is why; drop that line and use <C-n>.
@@ -140,7 +140,7 @@ return {
 
             -- VS Code Alt+Click, plus the plugin's own <C-LeftMouse>. Clicking
             -- an existing cursor removes it. Needs mouse != "" (LazyVim sets
-            -- mouse = "a"), otherwise the clicks go to Ghostty instead.
+            -- mouse = "a"), otherwise the clicks go to kitty instead.
             -- <A-LeftMouse> is free: Hyprland drags windows with SUPER, not ALT.
             -- <C-LeftMouse> displaces Neovim's built-in click-to-jump-to-tag,
             -- which LazyVim's LSP `gd` already supersedes.

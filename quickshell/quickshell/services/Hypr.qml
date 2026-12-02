@@ -264,7 +264,7 @@ Singleton {
     //   a visualizer readable through it).
     //
     //   A floating window does NOT. Floating windows leave the desktop visible
-    //   around them, and the scratchpad terminals are translucent Ghostty
+    //   around them, and the scratchpad terminals are translucent kitty
     //   (background-opacity 0.65) with blur, so the desktop genuinely does show
     //   through. Suppressing on those would take the visualizer away exactly
     //   when it is most visible.

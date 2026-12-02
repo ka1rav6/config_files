@@ -18,20 +18,28 @@
 -- picture, "Modesetting eDP-1" the last line in the log -- put this back:
 --     hl.env("AQ_NO_ATOMIC", "1")
 
-terminal = "ghostty"
+-- Absolute path: the compositor's PATH does not carry ~/.local/bin.
+--
+-- kitty     its own process. For anything that runs a command (-e) or carries
+--           its own --class, so swallowing and workspace rules see one window
+--           per process .
+-- terminal  a plain window from the shared instance that autostart.lua keeps
+--           alive: about 40 ms to a running command instead of 360 ms.
+kitty = os.getenv("HOME") .. "/.local/kitty.app/bin/kitty"
+terminal = kitty .. " --single-instance"
 fileManager = "nautilus"
 
 -- yazi, the TUI file manager. Absolute path because the compositor's PATH is
 -- not the shell's and does not necessarily carry ~/.local/bin.
 yazi = os.getenv("HOME") .. "/.local/bin/yazi"
 
--- Tiled yazi (SUPER + ALT + E): an ordinary Ghostty window that takes a tile in
+-- Tiled yazi (SUPER + ALT + E): an ordinary kitty window that takes a tile in
 -- the layout like any other.
 --
 -- The *scratchpad* yazi (SUPER + E) is a different thing entirely -- it is
 -- declared alongside the other scratchpads in scratchpads.lua, because it needs
 -- a class, a window rule and a special workspace to go with it.
-fileBrowser = terminal .. " --title=yazi -e " .. yazi
+fileBrowser = kitty .. " --title=yazi -e " .. yazi
 
 -- The launcher goes through a guard script rather than invoking wofi directly.
 --

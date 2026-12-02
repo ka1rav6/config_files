@@ -6,7 +6,7 @@
 # =============================================================================
 # Reached two ways, both defined in ~/.config/hypr:
 #   SUPER + E        a scratchpad yazi on its own special workspace
-#   SUPER + ALT + E  an ordinary tiled Ghostty window running yazi
+#   SUPER + ALT + E  an ordinary tiled kitty window running yazi
 # and from the shell as `y` (the wrapper in ~/.zshrc that leaves your shell in
 # whatever directory you browsed to).
 #
@@ -51,7 +51,7 @@ mouse_events   = [ "click", "scroll", "drag" ]
 [preview]
 wrap          = "no"
 tab_size      = 2
-# Generous bounds: Ghostty speaks the Kitty graphics protocol, so previews are
+# Generous bounds: kitty speaks its own graphics protocol, so previews are
 # real pixels rather than a character-cell approximation, and undersized caches
 # show up as visibly soft images on a HiDPI panel.
 max_width     = 1200

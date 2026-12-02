@@ -9,7 +9,7 @@ The config is read on every invocation, so edits take effect on the next `o`
 with nothing to reload.
 
 ---------------------------------------------------------------------------
-Why this script exists at all, rather than a bare `ghostty -e nvim <file>`:
+Why this script exists at all, rather than a bare `kitty -e nvim <file>`:
 
 yazi normally runs inside the SUPER+E scratchpad, and Hyprland maps a newly
 created window onto the *active* workspace -- which, while a special workspace
@@ -49,7 +49,7 @@ CONFIG = (
 # Used when openers.toml is missing or unparseable, so a syntax error while
 # editing it leaves `o` working rather than dead.
 FALLBACK_DEFAULT = {
-    "run": "ghostty --working-directory=%d -e ${EDITOR:-nvim} %f",
+    "run": "${HOME}/.local/kitty.app/bin/kitty --working-directory=%d -e ${EDITOR:-nvim} %f",
     "batch": True,
 }
 

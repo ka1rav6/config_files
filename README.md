@@ -20,7 +20,7 @@ back.
 | Status bar | Waybar (fed by small C daemons over Hyprland IPC) |
 | Launcher / logout | wofi, wlogout |
 | Notifications | mako |
-| Terminal | Ghostty (PPA), Kitty as fallback |
+| Terminal | Kitty (upstream build in `~/.local/kitty.app`) |
 | Shell | zsh + oh-my-zsh |
 | Editor | Neovim (LazyVim), VS Code user settings |
 | Audio | PipeWire |
@@ -42,12 +42,11 @@ wrapper (5) will run.
 
 ### 1. Repositories
 
-These five supply Hyprland, Ghostty, fastfetch, the dank utilities and a
+These four supply Hyprland, fastfetch, the dank utilities and a
 newer GCC — none of which noble has. Add them before installing anything.
 
 ```bash
 sudo add-apt-repository -y ppa:cppiber/hyprland
-sudo add-apt-repository -y ppa:mkasberg/ghostty-ubuntu
 sudo add-apt-repository -y ppa:zhangsongcui3371/fastfetch
 sudo add-apt-repository -y ppa:avengemedia/danklinux
 sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
@@ -258,7 +257,6 @@ The repo layout is `<category>/<basename of the original path>`, which is why
 | `custom/hyprtodo` | `~/.config/hyprtodo` | hyprtodo |
 | `custom/Justfile` | `~/Justfile` | Justfile |
 | `custom/keys.md` | `~/docs/notes/keys.md` | keys.md |
-| `custom/nvim-ghostty.desktop` | `~/.local/share/applications/nvim-ghostty.desktop` | nvim-ghostty.desktop |
 | `custom/wallpapers` | `~/media/pictures/wallpapers` | wallpapers |
 | `custom/yazi_keys.md` | `~/docs/research/yazi_keys.md` | yazi_keys.md |
 | `editors/nvim` | `~/.config/nvim` | Neovim configuration |
@@ -284,7 +282,6 @@ The repo layout is `<category>/<basename of the original path>`, which is why
 | `status-bars/waybar` | `~/.config/waybar` | Waybar status bar config |
 | `status-bars/wofi` | `~/.config/wofi` | Wofi launcher config |
 | `systemd/systemd` | `~/.config/systemd` | systemd |
-| `terminals/ghostty` | `~/.config/ghostty` | Ghostty terminal emulator config |
 | `terminals/kitty` | `~/.config/kitty` | Kitty terminal config |
 | `tools/autostart` | `~/.config/autostart` | Application autostart config |
 | `tools/btop` | `~/.config/btop` | Btop system monitor config |

@@ -88,11 +88,11 @@ border-color=#ff7063
 default-timeout=0
 
 # Build results from section 7 of ~/.zshrc — raised automatically when a build
-# command finishes, or by hand via `notify-build`. Clicking focuses the Ghostty
+# command finishes, or by hand via `notify-build`. Clicking focuses the kitty
 # window so you land back on the build output rather than hunting for the
 # terminal.
 [app-name="Build"]
-on-button-left=exec ~/.config/hypr/scripts/focus-window.sh com.mitchellh.ghostty
+on-button-left=exec ~/.config/hypr/scripts/focus-window.sh kitty
 
 # Now-playing notifications from ~/.local/bin/now-playing-notify. Clicking
 # raises the browser that is playing. Two rules because the window class differs

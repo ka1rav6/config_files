@@ -335,7 +335,7 @@ i           recolor                       (invert; <C-r> is awkward to type)
 <A-r>       rotate counter-clockwise      (r only goes clockwise)
 ^p          print
 Y           copy the document's path to the clipboard (wl-copy)
-gy          open this file's directory in yazi, in a new ghostty
+gy          open this file's directory in yazi, in a new kitty
 ```
 
 Plus the mode-parity work in §2: fullscreen gains scrolling, search, the index,

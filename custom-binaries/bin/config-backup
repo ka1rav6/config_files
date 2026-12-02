@@ -50,11 +50,6 @@ DEFAULT_BACKUP_PATHS = [
         "description": "Vim configuration",
     },
     {
-        "path": HOME_DIR / ".config/ghostty",
-        "category": "terminals",
-        "description": "Ghostty terminal emulator config",
-    },
-    {
         "path": HOME_DIR / ".config/hypr",
         "category": "window-manager",
         "description": "Hyprland window manager config",

@@ -145,8 +145,8 @@
     "dock": {
         "allWorkspaces": false,
         "exclude": [
-            "com.scratchpad.ghostty",
-            "com.yazi.ghostty",
+            "com.scratchpad.kitty",
+            "com.yazi.kitty",
             "hyprtodo",
             "cinhimbnkkaeohfgghhklpknlkffjgod",
             "hnpfjngllnobngcgfapefoaidbinmjnm"
@@ -268,8 +268,8 @@
     "windows": {
         "controls": true,
         "controlsExclude": [
-            "com.scratchpad.ghostty",
-            "com.yazi.ghostty",
+            "com.scratchpad.kitty",
+            "com.yazi.kitty",
             "hyprtodo",
             "hyprland-share-picker"
         ],

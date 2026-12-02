@@ -2,7 +2,7 @@
 #
 # Focus the first live window matching any of the given classes.
 #
-#   focus-window.sh com.mitchellh.ghostty
+#   focus-window.sh kitty
 #   focus-window.sh chromium google-chrome        # tries each, in order
 #
 # Used by ~/.config/mako/config, so clicking a notification jumps to the window

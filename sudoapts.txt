@@ -30,7 +30,6 @@
  2445  ➜  ~ sudo apt install neovide\n[sudo] password for kairav: \nReading package lists... Done\nBuilding dependency tree... Done\nReading state information... Done\n\nNo apt package "neovide", but there is a snap with that name.\nTry "snap install neovide"\n\nE: Unable to locate package neovide\n
  2660  sudo apt install docker
  2661  sudo apt update\nsudo apt install docker.io
- 2760  sudo apt update\nsudo apt install ghostty
  3222  sudo apt install doxygen graphviz
  3231  sudo apt install clangd universal-ctags
  3401  sudo apt install hexedit
@@ -132,7 +131,6 @@
 12464  ➜  ~ sudo apt install neovide\n[sudo] password for kairav: \nReading package lists... Done\nBuilding dependency tree... Done\nReading state information... Done\n\nNo apt package "neovide", but there is a snap with that name.\nTry "snap install neovide"\n\nE: Unable to locate package neovide\n
 12679  sudo apt install docker
 12680  sudo apt update\nsudo apt install docker.io
-12779  sudo apt update\nsudo apt install ghostty
 13241  sudo apt install doxygen graphviz
 13250  sudo apt install clangd universal-ctags
 13420  sudo apt install hexedit

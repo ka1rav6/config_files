@@ -349,8 +349,8 @@ Singleton {
                 // own special workspaces, so a dock tile would be a second,
                 // worse way to reach something that is already one press away.
                 property list<string> exclude: [
-                    "com.scratchpad.ghostty",
-                    "com.yazi.ghostty",
+                    "com.scratchpad.kitty",
+                    "com.yazi.kitty",
                     "hyprtodo",
                     "cinhimbnkkaeohfgghhklpknlkffjgod",   // YouTube Music PWA
                     "hnpfjngllnobngcgfapefoaidbinmjnm"    // WhatsApp Web PWA
@@ -399,7 +399,7 @@ Singleton {
                 // while byId("google-chrome") works. The dock accepts either
                 // form (see Dock.lookup) because the suffix is what everyone
                 // types, but the canonical form is the bare id.
-                property var pinned: ["ghostty_ghostty", "google-chrome", "brave-browser", "code", "org.gnome.Nautilus"]
+                property var pinned: ["kitty", "google-chrome", "brave-browser", "code", "org.gnome.Nautilus"]
             }
 
             // =============================================================
@@ -689,8 +689,8 @@ Singleton {
                 // a "which window am I about to share" dialog is exactly the
                 // wrong place to be approximate.
                 property list<string> controlsExclude: [
-                    "com.scratchpad.ghostty",
-                    "com.yazi.ghostty",
+                    "com.scratchpad.kitty",
+                    "com.yazi.kitty",
                     "hyprtodo",
                     "hyprland-share-picker"
                 ]

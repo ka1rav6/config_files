@@ -165,7 +165,7 @@ Item {
                             // The `true` overload is used rather than the
                             // two-argument fallback form, because that form
                             // builds a request like
-                            // "com.scratchpad.ghostty?fallback=application-x-executable"
+                            // "com.scratchpad.kitty?fallback=application-x-executable"
                             // which resolves to NOTHING and logged a warning
                             // per card per open. It mattered less when this was
                             // decoration; now it is the fallback for a window

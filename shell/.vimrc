@@ -84,7 +84,7 @@ if 1
     silent! colorscheme elflord
   endif
 
-  " 24-bit colour instead of the 256-colour palette. Ghostty supports true
+  " 24-bit colour instead of the 256-colour palette. kitty supports true
   " colour, so themes render at their intended values. Inside tmux this relies
   " on the terminal-overrides in ~/.tmux.conf, which are set correctly.
   if has('termguicolors')
@@ -112,7 +112,7 @@ if 1
   endif
 
   " Mouse: click to position, drag to select, drag borders to resize splits.
-  " Hold Shift to get Ghostty's own selection back for copying out.
+  " Hold Shift to get kitty's own selection back for copying out.
   if has('mouse')
     set mouse=a
   endif

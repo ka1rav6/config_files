@@ -17,7 +17,7 @@
 -- with the class in a lookup.
 --
 -- Loaded from hyprland.lua straight after defaults.lua, because the commands
--- below reference the globals that defaults.lua sets (`terminal`, `yazi`).
+-- below reference the globals that defaults.lua sets (`kitty`, `yazi`).
 
 scratchpads = {}
 
@@ -32,7 +32,7 @@ scratchpads = {}
 --
 -- Declaring only the literal and generating the regex from it keeps the two
 -- from ever disagreeing. Escape the regex metacharacters that really do turn up
--- in app ids (the dots in "com.yazi.ghostty" would otherwise match any char),
+-- in app ids (the dots in "com.yazi.kitty" would otherwise match any char),
 -- and anchor the result so a class is never matched as a substring of a longer
 -- one.
 
@@ -81,10 +81,10 @@ scratchpads.apps = {
     {
         id = "terminal",
         workspace = "scratch",
-        classes = { "com.scratchpad.ghostty" },
+        classes = { "com.scratchpad.kitty" },
         -- Its own class purely so the rules and lookups here can single it out
-        -- without catching every other Ghostty window.
-        command = terminal .. " --class=com.scratchpad.ghostty",
+        -- without catching every other kitty window.
+        command = kitty .. " --class=com.scratchpad.kitty",
         float = true,
         size = "1200 800",
         prespawn = true,
@@ -96,8 +96,8 @@ scratchpads.apps = {
     {
         id = "files",
         workspace = "files",
-        classes = { "com.yazi.ghostty" },
-        command = terminal .. " --class=com.yazi.ghostty --title=yazi -e " .. yazi,
+        classes = { "com.yazi.kitty" },
+        command = kitty .. " --class=com.yazi.kitty --title=yazi -e " .. yazi,
         float = true,
         size = "1400 850",
         prespawn = true,
@@ -275,7 +275,7 @@ end
 -- Spawn de-duplication
 -- ---------------------------------------------------------------------------
 --
--- A spawn is not instant -- ghostty takes a beat, a cold Chrome PWA takes
+-- A spawn is not instant -- kitty takes a beat, a cold Chrome PWA takes
 -- several seconds -- and until the window actually maps, windows_of() correctly
 -- reports that the scratchpad has no window. So every keypress in that gap
 -- spawns ANOTHER one, and you end up with three terminals stacked on
@@ -285,7 +285,7 @@ end
 -- scratchpads.promote() turns it from the odd case into the normal one:
 -- promoting always leaves the app with no window of its own for as long as the
 -- replacement takes to start, and the key you press next is the one that opens
--- it. Measured on ghostty: three windows from three toggles inside two seconds.
+-- it. Measured before kitty: three windows from three toggles inside two seconds.
 --
 -- So remember which apps have a spawn in flight. The flag is cleared by the
 -- window.open subscription at the bottom of this file, the moment the window

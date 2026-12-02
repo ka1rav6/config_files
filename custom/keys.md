@@ -20,7 +20,7 @@ shortcut of its own and `hyprctl binds` remains the single source of truth.
 - **Caps Lock and Escape are swapped** (`kb_options = caps:swapescape`), so the
   Caps Lock key sends Escape.
 - Key repeat is fast and eager: 40 Hz after a 250 ms delay.
-- Terminal is Ghostty, file manager is Nautilus. **Wofi is the launcher**, on
+- Terminal is kitty, file manager is Nautilus. **Wofi is the launcher**, on
   `Super + S`, and is what `Super + V` pipes clipboard history through. The
   Quickshell launcher still exists and still answers
   `quickshell ipc call launcher toggle`, but it is deliberately unbound —
@@ -29,7 +29,7 @@ shortcut of its own and `hyprctl binds` remains the single source of truth.
 - The desktop shell is Quickshell (`~/.config/quickshell`). Every surface it
   draws can be reached from a key, and every one of them is independently
   switchable off in its Settings app — nothing below is load-bearing.
-- **Window swallowing is on.** Launch a GUI app from an ordinary Ghostty and the
+- **Window swallowing is on.** Launch a GUI app from an ordinary kitty and the
   terminal hides itself until that app exits. The scratchpads are deliberately
   exempt (they run under their own window classes), so they never vanish.
 - On battery the internal panel drops to 60 Hz and returns to 120 Hz on AC,
@@ -43,7 +43,7 @@ shortcut of its own and `hyprctl binds` remains the single source of truth.
 
 | Shortcut | Action |
 |---|---|
-| `Super + Enter` | Open Ghostty |
+| `Super + Enter` | Open kitty |
 | `Super + Q` | Close the focused window |
 | `Alt + F4` | Close the focused window |
 | `Super + M` | Power menu (Quickshell; falls back to wlogout if the shell is down) |
@@ -156,9 +156,9 @@ never swallows the keystroke after it.
 
 | Then press | Workspace | Launches |
 |---|---|---|
-| `Enter` | `tmux` | Ghostty attached to tmux session `default` |
-| `T` | `top` | btop in Ghostty ("top") |
-| `N` | `nvim` | Neovim in Ghostty |
+| `Enter` | `tmux` | kitty attached to tmux session `default` |
+| `T` | `top` | btop in kitty ("top") |
+| `N` | `nvim` | Neovim in kitty |
 | `G` | `chrome` | Google Chrome (new window) |
 | `B` | `brave` | Brave (new window) |
 | `C` | `claude` | Claude Desktop |
@@ -188,13 +188,13 @@ history and yazi keeps the directory you left it in.
 
 | Shortcut | Workspace | App | Size | Pre-spawned at login |
 |---|---|---|---|---|
-| ``Super + ` `` | `special:scratch` | Ghostty | 1200 × 800 | Yes |
-| `Super + E` | `special:files` | yazi in Ghostty | 1400 × 850 | Yes |
+| ``Super + ` `` | `special:scratch` | kitty | 1200 × 800 | Yes |
+| `Super + E` | `special:files` | yazi in kitty | 1400 × 850 | Yes |
 | `Super + Y` | `special:music` | YouTube Music PWA | 1300 × 850 | No — starts on first press |
 | `Super + O` | `special:whatsapp` | WhatsApp Web PWA | 1200 × 850 | No — starts on first press |
 | `Super + Shift + H` | `special:todo` | hyprtodo | fills the workspace | No — starts on first press |
 
-Only the two Ghostty ones are pre-spawned. The three that are not are the
+Only the two kitty ones are pre-spawned. The three that are not are the
 expensive ones: a Chrome process per login is real memory, and hyprtodo was
 measured at 155 MB resident — the second-largest process on this machine after
 the shell itself — for a list opened a few times a day. The toggle cold-starts
@@ -514,7 +514,7 @@ running, which matters most for the power menu.
 | `nwg-drawer` | Wofi on `Super + S` | — |
 | wlogout | Quickshell power menu | wlogout, then wofi |
 | mako | Quickshell notifications (popups + history) | mako, themed by `theme-switch` |
-| `Super + N` → fzf in a Ghostty window | Notification centre panel | `mako-fzf-history` |
+| `Super + N` → fzf in a kitty window | Notification centre panel | `mako-fzf-history` |
 | Per-app volume | Control Center → Sound → Applications | pavucontrol |
 
 The tray is the one thing that came back. It went away with `nm-applet` and

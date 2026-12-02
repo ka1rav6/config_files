@@ -19,7 +19,7 @@
 # =============================================================================
 # Palette
 # =============================================================================
-# Same colours as ~/.config/yazi/theme.toml, which in turn tracks Ghostty's
+# Same colours as ~/.config/yazi/theme.toml, which in turn tracks the terminal's
 # "Adventure" palette and waybar's style.css. A PDF viewer is mostly chrome
 # around a white rectangle, so the chrome is the only thing worth theming --
 # but it should read as part of the desktop, not as a stray GTK app.
@@ -197,7 +197,7 @@ set synctex true
 # Backward search (<C-click> in the PDF jumps to the source line). Harmless if
 # you never touch LaTeX. Points at a throwaway nvim in a new terminal because
 # there is no vimtex/nvim server running to talk to.
-set synctex-editor-command "ghostty -e nvim +%{line} %{input}"
+set synctex-editor-command "/home/kairav/.local/kitty.app/bin/kitty -e nvim +%{line} %{input}"
 
 set dbus-service     true
 set dbus-raise-window true
@@ -232,7 +232,7 @@ map <C-p> print
 # citation, or a message. Mnemonically `y` is taken (full-page right scroll).
 map Y exec 'wl-copy "$FILE"'
 # Open this file's directory in yazi, in a new terminal.
-map gy exec 'ghostty -e yazi "$FILE"'
+map gy exec '/home/kairav/.local/kitty.app/bin/kitty -e yazi "$FILE"'
 
 # ── Fullscreen mode (F11) ──────────────────────────────────────────────────
 # Ships with only paging, zoom and quit. Without these, fullscreen loses

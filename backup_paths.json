@@ -95,11 +95,6 @@
     "description": "Custom backup: yazi_keys.md"
   },
   {
-    "path": "/home/kairav/.local/share/applications/nvim-ghostty.desktop",
-    "category": "custom",
-    "description": "Custom backup: nvim-ghostty.desktop"
-  },
-  {
     "path": "/home/kairav/.selected_editor",
     "category": "custom",
     "description": "Custom backup: .selected_editor"

@@ -76,9 +76,9 @@
 
 extern char **environ;
 
-// SQLite does not write a database once per change. A single "add a task" is an
-// open, a journal create, several writes and a journal delete -- five or more
-// inotify events inside a few milliseconds. Re-running the CLI for each would
+// SQLite does not write a database once per change. A single "add a task" is
+// several writes to the write-ahead log, so several inotify events inside a few
+// milliseconds. Re-running the CLI for each would
 // make the bar flicker through intermediate states. Instead every event (re)arms
 // this one-shot timer, so the CLI runs once, after the writes have stopped.
 #define DEBOUNCE_MS 120
@@ -86,7 +86,24 @@ extern char **environ;
 // Enough for the CLI's payload several times over; it is one short JSON object.
 #define OUT_MAX 4096
 
-static const char *DB_PREFIX = "hyprtodo.db";
+static const char *DB_NAME = "hyprtodo.db";
+static const char *WAL_NAME = "hyprtodo.db-wal";
+
+// Did this event change what the tasks are?
+//
+// THE FILTER IS WHAT KEEPS THIS FROM WAKING ITSELF. The database is in WAL
+// mode, and hyprtodo-cli opens all three files read-write just to READ: every
+// run closes a writable -wal and -shm, and when it is the only connection it
+// creates and deletes them too. Counting any of that as a change meant each
+// refresh triggered the next one, about 5% of a core, forever.
+//
+// A reader never writes to the -wal, and a commit always does. The database
+// file itself is only touched by a checkpoint or a replacement.
+static int is_change(const struct inotify_event *e) {
+    if (!e->len) return 0;
+    if (strcmp(e->name, DB_NAME) == 0) return 1;
+    return strcmp(e->name, WAL_NAME) == 0 && (e->mask & IN_MODIFY) != 0;
+}
 
 // What the bar shows when the CLI cannot be run at all. A module that silently
 // vanishes is indistinguishable from one that is working and has nothing to
@@ -266,16 +283,15 @@ int main(void) {
 
     // Watch the DIRECTORY, not the database file.
     //
-    // SQLite in rollback-journal mode (which this database uses -- there is no
-    // -wal alongside it) creates and deletes hyprtodo.db-journal around every
-    // transaction, and a backup or an import can replace the database file
-    // outright. A watch on the inode would survive neither: it would follow the
-    // old file after a rename and see nothing after a replace. The directory
-    // watch sees all of it, and the name filter below keeps the backups/
-    // subdirectory and anything else out.
+    // SQLite creates and deletes the -wal beside the database, and a backup or
+    // an import can replace the database file outright. A watch on the inode
+    // would survive neither: it would follow the old file after a rename and
+    // see nothing after a replace. The directory watch sees all of it, and
+    // is_change() keeps the backups/ subdirectory and the rest out.
+    //
+    // No IN_CLOSE_WRITE: readers raise it. See is_change().
     if (inotify_add_watch(ino, dir,
-                          IN_CLOSE_WRITE | IN_CREATE | IN_DELETE | IN_MOVED_TO |
-                              IN_MODIFY) < 0) {
+                          IN_CREATE | IN_DELETE | IN_MOVED_TO | IN_MODIFY) < 0) {
         // Not fatal. Without the watch this degrades to "correct at startup and
         // at every midnight", which is still a working bar, and the directory
         // may simply not exist yet on a machine where hyprtodo has never run.
@@ -320,9 +336,7 @@ int main(void) {
                     for (char *p = buf; p < buf + len;) {
                         const struct inotify_event *e =
                             (const struct inotify_event *)p;
-                        if (e->len &&
-                            strncmp(e->name, DB_PREFIX, strlen(DB_PREFIX)) == 0)
-                            interesting = 1;
+                        if (is_change(e)) interesting = 1;
                         p += sizeof(struct inotify_event) + e->len;
                     }
                 }

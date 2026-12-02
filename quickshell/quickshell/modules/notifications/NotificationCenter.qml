@@ -7,7 +7,7 @@ import qs
 // Notification centre — the history.  SUPER + N
 // =============================================================================
 // Replaces ~/.local/bin/mako-fzf-history, which SUPER + N used to open by
-// launching a Ghostty window to run fzf in. That worked, and it looked like
+// launching a terminal window to run fzf in. That worked, and it looked like
 // exactly what it was: a terminal pretending to be part of the desktop.
 //
 // It shows what services/Notifications.qml is holding -- the same objects the

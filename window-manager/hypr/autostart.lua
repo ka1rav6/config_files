@@ -217,38 +217,21 @@ local function spawn_once(name, command)
     hl.exec_cmd("pgrep -x " .. name .. " >/dev/null 2>&1 || exec " .. command)
 end
 
--- Prewarm the Ghostty instance, windowless.
+-- Keep one windowless kitty alive from login.
 --
--- WHY THIS IS WORTH A LINE AT LOGIN
---   A cold Ghostty took 0.83 s from keybind to a shell actually running (zsh -i
---   itself exits in 0.11 s, so almost none of that was the shell). Asking a
---   LIVE instance for the window over D-Bus instead takes 0.18 s. This claims
---   the D-Bus name at login so every terminal afterwards takes the fast path;
---   ~/.local/bin/ghostty routes them there and explains the rest.
+-- A cold kitty takes about 360 ms to a running command; asking this instance
+-- for the window takes about 40 ms. `terminal` in defaults.lua does the asking.
+-- It also outlives the last window, so the next one is never cold.
 --
---   --initial-window=false means it starts with NO window -- it is a daemon,
---   not a hidden terminal, so there is nothing to stumble into on a workspace.
---   It only works alongside `quit-after-last-window-closed = false` in
---   ~/.config/ghostty/config; with the default `true` this daemon would die the
---   first time you closed a window and every later terminal would be cold
---   again. The two settings are a pair -- changing one without the other
---   quietly gives back the speedup.
---
--- WHY NOT spawn_once("ghostty", ...)
---   `pgrep -x ghostty` would match THE SCRATCHPADS, which are Ghostty too
---   (com.scratchpad.ghostty and com.yazi.ghostty, both running as "ghostty").
---   ensure_prespawned() above starts them first, so the guard would always
---   report "already running" and this would never start -- the same silent
---   failure the comment on spawn_once describes, arrived at from the other
---   direction. The D-Bus name is the precise test: only the default-class
---   instance owns com.mitchellh.ghostty, and the scratchpads never do.
-local function prewarm_ghostty()
+-- Not spawn_once(): `pgrep -x kitty` would match the scratchpads, which are
+-- separate kitty processes started just above. And not plain `pgrep -f`, which
+-- would match the very shell running this line, so the instance would never
+-- start. -xf needs the WHOLE command line to match, which no shell's does.
+local function prewarm_kitty()
+    local server = terminal .. " --start-as=hidden"
     hl.exec_cmd(
-        "gdbus call --session --dest org.freedesktop.DBus"
-            .. " --object-path /org/freedesktop/DBus"
-            .. " --method org.freedesktop.DBus.NameHasOwner com.mitchellh.ghostty"
-            .. " 2>/dev/null | grep -q true"
-            .. " || exec ghostty --initial-window=false"
+        "pgrep -xf '" .. server .. "' >/dev/null 2>&1"
+            .. " || exec env -u HL_INITIAL_WORKSPACE_TOKEN " .. server
     )
 end
 
@@ -337,7 +320,7 @@ hl.on("hyprland.start", function()
     -- First: every Qt/D-Bus service started below depends on this.
     export_session_env_to_dbus()
     scratchpads.ensure_prespawned()
-    prewarm_ghostty()
+    prewarm_kitty()
     spawn("hyprpaper")
     -- Via waybar-ensure.sh rather than `waybar` directly, so there is ONE
     -- place that knows how the bar is launched. That matters now that it must

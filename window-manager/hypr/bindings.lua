@@ -1,6 +1,6 @@
 local home = os.getenv("HOME")
 local mod = mainMod
-local tui = terminal .. " -e "
+local tui = kitty .. " -e "
 
 local function toggle_named_workspace(name, command)
     return function()
@@ -309,7 +309,7 @@ local named_workspaces = {
     -- tty spawns a process that immediately exits, which looked like the
     -- workspace opening empty.
     { key = "T", name = "top", command = tui .. "btop --utf-force" },
-    { key = "RETURN", name = "tmux", command = "ghostty --title=tmux -e tmux new -A -s default" },
+    { key = "RETURN", name = "tmux", command = kitty .. " --title=tmux -e tmux new -A -s default" },
     { key = "N", name = "nvim", command = tui .. "nvim" },
     { key = "G", name = "chrome", command = "google-chrome --new-window" },
     { key = "B", name = "brave", command = "brave-browser --new-window" },
@@ -413,13 +413,13 @@ hl.bind(mod .. " + ALT + E", hl.dsp.exec_cmd(fileBrowser))
 -- thumbnail grid is genuinely the better tool.
 hl.bind(mod .. " + SHIFT + E", hl.dsp.exec_cmd(fileManager))
 hl.bind(mod .. " + C", hl.dsp.exec_cmd("google-chrome --new-window"))
--- Claude Code CLI in a tiled Ghostty window, the same shape as ALT + E's yazi.
+-- Claude Code CLI in a tiled kitty window, the same shape as ALT + E's yazi.
 -- Run through an interactive zsh rather than `-e claude` directly: the
 -- compositor's env has neither ~/.local/bin on PATH nor EDITOR=nvim (both live
 -- in ~/.zshrc), and Claude's Ctrl+G opens the prompt in $EDITOR. It starts in
 -- $HOME; `cd` into a project and run `claude` there for per-project sessions.
 -- (SUPER + W, C is still the desktop app's named workspace.)
-hl.bind(mod .. " + ALT + C", hl.dsp.exec_cmd(terminal .. " --title=claude -e zsh -ic claude"))
+hl.bind(mod .. " + ALT + C", hl.dsp.exec_cmd(kitty .. " --title=claude -e zsh -ic claude"))
 -- Clipboard history, through the SAME single-instance guard as SUPER + S. The
 -- pipeline itself moved into scripts/wofi-launch.sh so that the two wofi modes
 -- know about each other -- previously this one could open a second wofi directly
@@ -437,7 +437,7 @@ hl.bind(mod .. " + ALT + SPACE", hl.dsp.exec_cmd(home .. "/.config/hypr/scripts/
 -- is not defined until there. They used to be:
 --
 --   SUPER + CTRL + N   makoctl restore
---   SUPER + N          ghostty -e ~/.local/bin/mako-fzf-history
+--   SUPER + N          terminal -e ~/.local/bin/mako-fzf-history
 
 -- Jcode launch hotkeys.
 hl.bind("SUPER + semicolon", hl.dsp.exec_cmd(home .. "/.jcode/hotkey/launch_jcode_0_cmd_semicolon.sh"))
@@ -592,7 +592,7 @@ hl.bind(mod .. " + SPACE", hl.dsp.exec_cmd(qs("overview", "toggle")))
 -- Also opens by resting the pointer on the left screen edge. `drawer toggle`
 -- falls back to the dashboard if the drawer is switched off in Settings.
 hl.bind(mod .. " + D", hl.dsp.exec_cmd(qs("drawer", "toggle")))
--- Notification history, on the key it has always been on. It opened a Ghostty
+-- Notification history, on the key it has always been on. It opened a terminal
 -- window running fzf over `makoctl history` until Quickshell became the
 -- notification daemon; same key, same job, no terminal.
 hl.bind(mod .. " + N", hl.dsp.exec_cmd(qs("notifications", "toggle")))

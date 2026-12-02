@@ -32,7 +32,7 @@ hide_scroll=true
 
 # Terminal used to launch applications whose .desktop file sets Terminal=true.
 # Keep this matching `terminal` in ~/.config/hypr/defaults.lua.
-term=ghostty
+term=/home/kairav/.local/kitty.app/bin/kitty
 
 # --- Geometry ----------------------------------------------------------------
 # A 960x720 grid, 6 icons across by 3 rows, centred on screen — a launchpad-style

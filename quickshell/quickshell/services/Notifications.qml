@@ -20,7 +20,7 @@ import qs
 //   * Actions and inline replies, which mako cannot draw at all. A KDE Connect
 //     SMS can be answered from the popup.
 //   * A history panel (SUPER + N) that is part of the shell rather than
-//     ~/.local/bin/mako-fzf-history running fzf inside a Ghostty window.
+//     ~/.local/bin/mako-fzf-history running fzf inside a terminal window.
 //   * DND that is a boolean in this process rather than a subprocess per
 //     toggle.
 //
