@@ -143,3 +143,36 @@ if vim.env.KITTY_WINDOW_ID and not vim.env.TMUX then
         end,
     })
 end
+
+-- ==========================================
+-- Follow kitty's opacity
+-- ==========================================
+-- kitty only applies background_opacity to cells whose background equals its
+-- default background, so a solid colorscheme would paint opaque. Make the
+-- scheme's background kitty's default while nvim is running (OSC 11) and put
+-- the old one back on the way out (OSC 111). This also colours the window
+-- padding. Opacity changes made live in kitty apply at once.
+-- Inside tmux this is skipped; transparent_background_colors in kitty.conf
+-- covers it there.
+if vim.env.KITTY_WINDOW_ID and not vim.env.TMUX then
+    local function set_background()
+        local bg = vim.api.nvim_get_hl(0, { name = "Normal", link = false }).bg
+        io.stdout:write(bg and ("\27]11;#%06x\27\\"):format(bg) or "\27]111\27\\")
+    end
+
+    -- With a file argument this runs before the colorscheme is loaded; the
+    -- ColorScheme event below handles that case.
+    if vim.g.colors_name then
+        set_background()
+    end
+    autocmd({ "ColorScheme", "VimResume" }, {
+        group = augroup("kitty_background_set"),
+        callback = set_background,
+    })
+    autocmd({ "VimLeave", "VimSuspend" }, {
+        group = augroup("kitty_background_reset"),
+        callback = function()
+            io.stdout:write("\27]111\27\\")
+        end,
+    })
+end

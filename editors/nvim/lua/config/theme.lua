@@ -127,6 +127,10 @@ end
 
 --- Re-apply the colorscheme from the current palette, in a running instance.
 function M.reload()
+    -- Never pull the editor back to tokyonight from another colorscheme.
+    if not (vim.g.colors_name or ""):find("^tokyonight") then
+        return
+    end
     local ok, err = pcall(function()
         require("tokyonight").setup(M.opts())
         vim.cmd.colorscheme("tokyonight")

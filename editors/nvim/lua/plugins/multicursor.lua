@@ -50,7 +50,9 @@ return {
                 -- so they actively mislead once there are several.
                 vim.opt.cursorline = false
                 vim.cmd("NoMatchParen")
-                -- mini.pairs would insert a closing pair per cursor.
+                -- mini.pairs would insert a closing pair per cursor. Remember
+                -- the <leader>up toggle so post_hook can put it back.
+                vim.g.minipairs_before_multicursor = vim.g.minipairs_disable == true
                 vim.g.minipairs_disable = true
                 -- blink.cmp popups fight the per-cursor insert handling.
                 vim.b.completion = false
@@ -65,7 +67,7 @@ return {
             post_hook = function()
                 vim.opt.cursorline = true
                 vim.cmd("DoMatchParen")
-                vim.g.minipairs_disable = false
+                vim.g.minipairs_disable = vim.g.minipairs_before_multicursor
                 vim.b.completion = nil
                 local ok, smear = pcall(require, "smear_cursor")
                 if ok then
