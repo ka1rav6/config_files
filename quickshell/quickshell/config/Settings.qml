@@ -237,6 +237,11 @@ Singleton {
                 // Drop shadows under floating surfaces.
                 property bool shadows: true
 
+                // Pattern drawn on every card, by id from services/Textures.qml.
+                // "none" draws nothing. Strength is 0..1.
+                property string texture: "none"
+                property real textureStrength: 0.4
+
                 // Global animation speed multiplier. 0 disables motion
                 // entirely (accessibility: prefers-reduced-motion), 1 is the
                 // designed speed, 2 is half speed.

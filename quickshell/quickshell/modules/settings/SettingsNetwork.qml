@@ -62,6 +62,7 @@ Column {
                 // Whether this row's Forget button is armed. Per row, so
                 // arming one disarms nothing else and nothing else arms it.
                 property bool confirming: false
+        property bool confirmingMove: false
 
                 width: parent.width
                 height: Appearance.controlHeight
@@ -191,6 +192,302 @@ Column {
                     Shell.close("settings");
                 }
             }
+        }
+    }
+
+    // --- Hotspot -----------------------------------------------------------
+    // Edits are staged in the fields and only reach NetworkManager on Save, so
+    // a half-typed password is never applied. The saved password is read in
+    // from the profile when this page opens (masked) so Save always sends a
+    // complete secret.
+    SettingsGroup {
+        id: hotspotGroup
+
+        width: parent.width
+        title: "HOTSPOT"
+        subtitle: Hotspot.summary
+
+        // Staged form values.
+        property string editSsid: ""
+        property string editPsk: ""
+        property string editBand: "bg"
+        property bool editHidden: false
+        property string savedPsk: ""
+        property bool pskLoaded: false
+        property bool formLoaded: false
+
+        // Armed when switching on would drop the current Wi-Fi: the first
+        // toggle says so, the second does it.
+        property bool confirming: false
+        property bool confirmingMove: false
+
+        readonly property bool ssidValid: editSsid.trim().length > 0 && editSsid.trim().length <= 32
+        readonly property bool pskValid: editPsk.length >= 8 && editPsk.length <= 63
+        readonly property bool dirty: !Hotspot.exists
+            || editSsid !== Hotspot.ssid
+            || editPsk !== savedPsk
+            || editHidden !== Hotspot.hidden
+
+        readonly property string validation: {
+            if (!ssidValid) return "Name must be 1–32 characters.";
+            if (!pskValid) return "Password must be 8–63 characters.";
+            return "";
+        }
+
+        function loadForm() {
+            if (!Hotspot.known) return;
+            // A profile left with an empty or placeholder name gets the
+            // machine's name suggested instead.
+            editSsid = (Hotspot.ssid && Hotspot.ssid !== "unknown") ? Hotspot.ssid : "Laptop Hotspot";
+            editBand = Hotspot.band;
+            editHidden = Hotspot.hidden;
+            formLoaded = true;
+        }
+
+        Component.onCompleted: {
+            Hotspot.wantStatus("settings-network");
+            Hotspot.clearError();
+            Hotspot.loadSecret();
+            loadForm();
+        }
+        Component.onDestruction: Hotspot.dropStatus("settings-network")
+
+        Connections {
+            target: Hotspot
+            function onKnownChanged() { if (!hotspotGroup.formLoaded) hotspotGroup.loadForm(); }
+            function onSecretLoaded(psk) {
+                hotspotGroup.savedPsk = psk;
+                hotspotGroup.editPsk = psk;
+                hotspotGroup.pskLoaded = true;
+            }
+            function onSaved() {
+                hotspotGroup.savedPsk = hotspotGroup.editPsk;
+                hotspotGroup.formLoaded = false;   // re-sync from the next status line
+            }
+            function onSsidChanged() { if (!hotspotGroup.dirty) hotspotGroup.loadForm(); }
+        }
+
+        Timer {
+            id: hotspotConfirmTimeout
+            interval: 5000
+            onTriggered: { hotspotGroup.confirming = false; hotspotGroup.confirmingMove = false; }
+        }
+
+        SettingRow {
+            width: parent.width
+            label: "Hotspot"
+            description: {
+                if (!Hotspot.known) return "Reading NetworkManager…";
+                if (!Hotspot.exists) return "Set a name and password below, then Save.";
+                if (hotspotGroup.confirmingMove)
+                    return Network.ssid + " is on 5 GHz; the hotspot needs your Wi-Fi on 2.4 GHz. Wi-Fi drops for a few seconds and stays on 2.4 GHz until the hotspot is off. Toggle again to continue.";
+                if (hotspotGroup.confirming)
+                    return "This will disconnect from " + Network.ssid
+                        + " — the Wi-Fi card can't join and host at once. Toggle again to continue.";
+                if (Hotspot.active)
+                    return Hotspot.uplink === "" ? "On, but no internet connection to share"
+                        : "Sharing " + Hotspot.uplink + " on " + Hotspot.iface
+                          // One channel per radio: wlo1 cannot roam to an AP
+                          // on another channel while ap0 holds this one.
+                          + (Hotspot.concurrent ? ". Wi-Fi can't switch access points while on — turn off if it drops" : "");
+                if (Hotspot.needsWifiMove)
+                    return "Will move " + Network.ssid + " to 2.4 GHz, then share it — Wi-Fi stays connected";
+                if (Hotspot.concurrent && Hotspot.uplink !== "")
+                    return "Will share " + Hotspot.uplink + " — Wi-Fi stays connected (" + Hotspot.iface + ")";
+                if (Hotspot.dropsWifi)
+                    return "Turning on disconnects " + Network.ssid + " (single Wi-Fi radio)";
+                return Hotspot.uplink !== "" ? "Will share " + Hotspot.uplink
+                                             : "No internet connection to share right now";
+            }
+
+            Toggle {
+                id: hotspotToggle
+                checked: Hotspot.active || Hotspot.state === "starting"
+                enabled: Hotspot.known && Hotspot.exists && !Hotspot.transitioning
+                onToggled: (v) => {
+                    // Toggle flips `checked` itself, which would break the
+                    // binding to the real state; put it back either way.
+                    hotspotToggle.checked = Qt.binding(() => Hotspot.active || Hotspot.state === "starting");
+                    if (v && Hotspot.needsWifiMove && !hotspotGroup.confirmingMove) {
+                        hotspotGroup.confirmingMove = true;
+                        hotspotConfirmTimeout.restart();
+                        return;
+                    }
+                    if (v && Hotspot.dropsWifi && !hotspotGroup.confirming) {
+                        hotspotGroup.confirming = true;
+                        hotspotConfirmTimeout.restart();
+                        return;
+                    }
+                    const move = v && hotspotGroup.confirmingMove;
+                    hotspotGroup.confirming = false;
+                    hotspotGroup.confirmingMove = false;
+                    hotspotConfirmTimeout.stop();
+                    Hotspot.setEnabled(v, move);
+                }
+            }
+        }
+
+        SettingRow {
+            width: parent.width
+            label: "Network name"
+            HotspotField {
+                text: hotspotGroup.editSsid
+                onEdited: (t) => hotspotGroup.editSsid = t
+                maxLength: 32
+            }
+        }
+
+        SettingRow {
+            width: parent.width
+            label: "Password"
+            description: hotspotGroup.pskLoaded || !Hotspot.exists ? "8–63 characters, WPA2" : "Loading saved password…"
+            HotspotField {
+                text: hotspotGroup.editPsk
+                onEdited: (t) => hotspotGroup.editPsk = t
+                secret: true
+                maxLength: 63
+            }
+        }
+
+        SettingRow {
+            width: parent.width
+            label: "Band"
+            description: "This card can only host on 2.4 GHz — its regulatory rules allow joining 5 GHz networks but not broadcasting on them"
+                + (Hotspot.followsWifi && Hotspot.stationBand === "bg" ? ". Uses channel " + Hotspot.stationChannel + ", same as your Wi-Fi" : "")
+            Text {
+                text: "2.4 GHz"
+                color: Theme.muted
+                font.family: Appearance.font
+                font.pixelSize: Appearance.fontBody
+            }
+        }
+
+        SettingRow {
+            width: parent.width
+            label: "Hidden network"
+            description: "Don't broadcast the name; devices must type it to join"
+            Toggle {
+                checked: hotspotGroup.editHidden
+                onToggled: (v) => hotspotGroup.editHidden = v
+            }
+        }
+
+        SettingRow {
+            width: parent.width
+            label: Hotspot.lastError !== "" ? Hotspot.lastError
+                 : hotspotGroup.dirty && hotspotGroup.validation !== "" ? hotspotGroup.validation
+                 : hotspotGroup.dirty ? "Unsaved changes"
+                 : "Saved"
+            description: Hotspot.active && hotspotGroup.dirty ? "Saving restarts the hotspot; connected devices rejoin" : ""
+            Row {
+                spacing: Appearance.xs
+                Button {
+                    text: "Revert"
+                    variant: "ghost"
+                    visible: hotspotGroup.dirty && Hotspot.exists
+                    onClicked: {
+                        hotspotGroup.editPsk = hotspotGroup.savedPsk;
+                        hotspotGroup.loadForm();
+                        Hotspot.clearError();
+                    }
+                }
+                Button {
+                    text: "Save"
+                    variant: "accent"
+                    busy: Hotspot.busy
+                    enabled: hotspotGroup.dirty && hotspotGroup.validation === "" && !Hotspot.busy
+                        && (hotspotGroup.pskLoaded || !Hotspot.exists || hotspotGroup.editPsk !== "")
+                    onClicked: Hotspot.save(hotspotGroup.editSsid.trim(), hotspotGroup.editPsk,
+                                            hotspotGroup.editBand, hotspotGroup.editHidden)
+                }
+            }
+        }
+
+        // Connected devices, while on. From the kernel's neighbour table, so
+        // a phone that just left can linger for a minute.
+        Repeater {
+            model: Hotspot.active ? Hotspot.clients : []
+
+            Item {
+                required property var modelData
+                width: parent.width
+                height: Appearance.controlHeight
+
+                Icon {
+                    id: clientIcon
+                    name: "router"
+                    size: Appearance.iconSize
+                    color: Theme.muted
+                    anchors.left: parent.left
+                    anchors.leftMargin: Appearance.sm
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                    anchors.left: clientIcon.right
+                    anchors.leftMargin: Appearance.sm
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData.ip
+                    color: Theme.text
+                    font.family: Appearance.font
+                    font.pixelSize: Appearance.fontBody
+                }
+                Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: Appearance.sm
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData.mac
+                    color: Theme.muted
+                    font.family: Appearance.font
+                    font.pixelSize: Appearance.fontCaption
+                }
+            }
+        }
+    }
+
+    // A single-line input styled like the radar's passphrase box. `edited`
+    // fires on typing only, so writing `text` from outside never loops back.
+    component HotspotField: Rectangle {
+        id: fieldRoot
+
+        property string text: ""
+        property bool secret: false
+        property int maxLength: 32767
+        signal edited(string text)
+
+        width: 240
+        height: Appearance.controlHeight
+        radius: Appearance.radiusInner
+        color: Theme.wash(Theme.bg, 0.6)
+        border.width: 1
+        border.color: input.activeFocus ? Theme.accent : Theme.wash(Theme.border, 0.4)
+
+        TextInput {
+            id: input
+            anchors.fill: parent
+            anchors.leftMargin: Appearance.sm
+            anchors.rightMargin: fieldRoot.secret ? revealButton.width + Appearance.xs : Appearance.sm
+            verticalAlignment: TextInput.AlignVCenter
+            echoMode: fieldRoot.secret && !revealButton.revealed ? TextInput.Password : TextInput.Normal
+            color: Theme.text
+            font.family: Appearance.font
+            font.pixelSize: Appearance.fontBody
+            selectByMouse: true
+            clip: true
+            maximumLength: fieldRoot.maxLength
+            text: fieldRoot.text
+            onTextEdited: fieldRoot.edited(text)
+        }
+
+        Button {
+            id: revealButton
+            property bool revealed: false
+            visible: fieldRoot.secret
+            anchors.right: parent.right
+            width: Appearance.controlHeight
+            height: Appearance.controlHeight
+            variant: "ghost"
+            icon: revealed ? "eye-off" : "eye"
+            onClicked: revealed = !revealed
         }
     }
 

@@ -42,6 +42,7 @@ Column {
 
     // --- theme -----------------------------------------------------------
     property string applying: ""
+    property string themeFilter: "all"   // all | dark | light
 
     // Local copy of the contrast slider while it is being dragged. Committed to
     // matugen on release -- see the slider below for why.
@@ -64,15 +65,34 @@ Column {
         title: "THEME"
         subtitle: "Applies to the terminal, editor, bar, notifications, window borders and this shell"
 
+        SettingRow {
+            width: parent.width
+            label: ThemeCatalogue.themes.length + " themes"
+            description: "Current: " + Theme.name
+            Row {
+                spacing: Appearance.xs
+                Repeater {
+                    model: ["all", "dark", "light"]
+                    Button {
+                        required property string modelData
+                        text: modelData.charAt(0).toUpperCase() + modelData.slice(1)
+                        variant: root.themeFilter === modelData ? "accent" : "soft"
+                        onClicked: root.themeFilter = modelData
+                    }
+                }
+            }
+        }
+
         Grid {
             width: parent.width
-            columns: 3
+            columns: 4
             spacing: Appearance.sm
 
-            readonly property real cell: (width - spacing * 2) / 3
+            readonly property real cell: (width - spacing * 3) / 4
 
             Repeater {
-                model: ThemeCatalogue.themes
+                model: ThemeCatalogue.themes.filter(t => root.themeFilter === "all"
+                    || (t.light === true) === (root.themeFilter === "light"))
 
                 ThemeSwatch {
                     required property var modelData
@@ -280,6 +300,55 @@ Column {
             color: Theme.accent
             font.family: Appearance.font
             font.pixelSize: Appearance.fontSmall
+        }
+    }
+
+    // --- texture -----------------------------------------------------------
+    SettingsGroup {
+        width: parent.width
+        title: "TEXTURE"
+        subtitle: "A pattern on every panel, popup and desktop card, drawn in the theme's own colour"
+
+        Grid {
+            width: parent.width
+            columns: 5
+            spacing: Appearance.sm
+
+            readonly property real cell: (width - spacing * 4) / 5
+
+            Repeater {
+                model: [{ id: "none", label: "None" }].concat(Textures.list)
+
+                TextureSwatch {
+                    required property var modelData
+
+                    width: parent.cell
+                    texture: modelData.id
+                    label: modelData.label
+                }
+            }
+        }
+
+        SettingRow {
+            width: parent.width
+            enabled: Settings.appearance.texture !== "none"
+            label: "Strength"
+            description: "How visible the texture is."
+            Row {
+                spacing: Appearance.sm
+                Text {
+                    text: Math.round(Settings.appearance.textureStrength * 100) + "%"
+                    color: Theme.muted
+                    font.family: Appearance.fontMono
+                    font.pixelSize: Appearance.fontSmall
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Slider {
+                    width: 200
+                    value: Settings.appearance.textureStrength
+                    onMoved: (v) => Settings.appearance.textureStrength = Math.max(0.05, v)
+                }
+            }
         }
     }
 

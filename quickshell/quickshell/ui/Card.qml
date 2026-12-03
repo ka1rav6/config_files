@@ -98,6 +98,15 @@ Item {
         }
     }
 
+    // --- texture --------------------------------------------------------
+    // Raised and floating cards only: a flush card sits on one that already
+    // carries it, and two layers of the same pattern moire.
+    Loader {
+        anchors.fill: ground
+        active: root.elevation > 0 && Textures.active
+        sourceComponent: TextureFill { radius: root.radius }
+    }
+
     Item {
         id: contentItem
         anchors.fill: parent

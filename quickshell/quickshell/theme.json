@@ -1,13 +1,13 @@
 {
-  "name": "auto",
-  "desc": "matugen tonal-spot from city-wallhaven-6lpmmw.jpg",
-  "bg": "#15130c",
-  "surface": "#212017",
-  "surface2": "#2c2a21",
-  "border": "#3d3a2d",
-  "text": "#c8c3b6",
-  "muted": "#a19d8d",
-  "a1": "#a99f4d",
-  "a2": "#7ea68f",
-  "a3": "#ff7063"
+  "name": "vesper",
+  "desc": "Vesper \u2014 peach and mint over pure dark",
+  "bg": "#101010",
+  "surface": "#1a1a1a",
+  "surface2": "#262626",
+  "border": "#3f3f3f",
+  "text": "#ffffff",
+  "muted": "#a8a8a8",
+  "a1": "#99ffe4",
+  "a2": "#ffc799",
+  "a3": "#ff8080"
 }

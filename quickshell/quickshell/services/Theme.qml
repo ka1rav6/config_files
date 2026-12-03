@@ -94,15 +94,19 @@ Singleton {
     // resolves to very nearly its original a1/a2/a3, because those were
     // already at these hues. Only palettes that had drifted get corrected.
     //
-    // Lightness is clamped: every theme here is dark-grounded, and a state
-    // colour that lands too dark stops reading against the background.
+    // Lightness is clamped so a state colour always reads against the
+    // background: bright on a dark theme, deep on a light one.
     // -----------------------------------------------------------------
+
+    // True for a light theme, where accents are dark inks on a pale ground.
+    readonly property bool light: root.bg.hslLightness > 0.6
 
     // Re-hue `source` to `hueDegrees`, keeping its saturation and lightness.
     function semantic(hueDegrees, source) {
         return Qt.hsla(hueDegrees / 360,
                        Math.max(0.35, Math.min(1.0, source.hslSaturation)),
-                       Math.max(0.58, Math.min(0.78, source.hslLightness)),
+                       root.light ? Math.max(0.28, Math.min(0.38, source.hslLightness))
+                                  : Math.max(0.58, Math.min(0.78, source.hslLightness)),
                        1.0);
     }
 
@@ -134,12 +138,12 @@ Singleton {
         return Qt.rgba(colour.r, colour.g, colour.b, alpha);
     }
 
-    // Text that sits ON an accent-filled surface. Accents in every one of the
-    // nine themes are light pastels, so near-black is correct for all of them;
-    // the luminance test is here so a future dark accent still gets readable
-    // text rather than silently failing contrast.
+    // Text that sits ON an accent-filled surface. Accents are light on the
+    // dark themes and dark on the light ones, so the luminance test picks
+    // whichever of bg/text is the opposite.
     function onAccent(colour) {
         const luminance = 0.299 * colour.r + 0.587 * colour.g + 0.114 * colour.b;
+        if (root.light) return luminance > 0.55 ? root.text : root.bg;
         return luminance > 0.55 ? root.bg : root.text;
     }
 

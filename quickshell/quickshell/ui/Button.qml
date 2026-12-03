@@ -12,7 +12,7 @@ import qs
 //
 // The press animation is a 4% scale-down rather than a colour flash. Scale is
 // a transform, so it is free on the GPU and, unlike a colour change, it reads
-// identically against every one of the nine themes.
+// identically against every one of the themes.
 // =============================================================================
 
 FocusScope {

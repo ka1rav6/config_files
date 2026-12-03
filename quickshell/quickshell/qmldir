@@ -61,6 +61,7 @@ singleton Audio         1.0 services/Audio.qml
 singleton Media         1.0 services/Media.qml
 singleton Network       1.0 services/Network.qml
 singleton Bluetooth     1.0 services/Bluetooth.qml
+singleton Hotspot       1.0 services/Hotspot.qml
 singleton Brightness    1.0 services/Brightness.qml
 singleton Cava          1.0 services/Cava.qml
 singleton Equalizer     1.0 services/Equalizer.qml
@@ -71,6 +72,7 @@ singleton Shell         1.0 services/Shell.qml
 singleton ThemeCatalogue 1.0 services/ThemeCatalogue.qml
 singleton Wallpaper     1.0 services/Wallpaper.qml
 singleton SysInfo       1.0 services/SysInfo.qml
+singleton Textures      1.0 services/Textures.qml
 singleton Matugen       1.0 services/Matugen.qml
 singleton WindowPolicy  1.0 services/WindowPolicy.qml
 # The widget picker's list of widget types and styles. Data only.
@@ -91,6 +93,7 @@ singleton CommandRunner   1.0 modules/commandcenter/CommandRunner.qml
 # Settings looking like two different products.
 Icon            1.0 ui/Icon.qml
 Card            1.0 ui/Card.qml
+TextureFill     1.0 ui/TextureFill.qml
 Button          1.0 ui/Button.qml
 QuickTile       1.0 ui/QuickTile.qml
 Toggle          1.0 ui/Toggle.qml
@@ -119,6 +122,7 @@ PowerTile       1.0 modules/power/PowerTile.qml
 SettingsWindow  1.0 modules/settings/SettingsWindow.qml
 SettingRow      1.0 modules/settings/SettingRow.qml
 SettingsGroup   1.0 modules/settings/SettingsGroup.qml
+TextureSwatch   1.0 modules/settings/TextureSwatch.qml
 ThemeSwatch     1.0 modules/settings/ThemeSwatch.qml
 SettingsAppearance  1.0 modules/settings/SettingsAppearance.qml
 SettingsDesktop     1.0 modules/settings/SettingsDesktop.qml

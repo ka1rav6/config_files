@@ -241,7 +241,27 @@ Column {
                         { id: "#69db7c", label: "Green", hex: "#69db7c" },
                         { id: "#3bc9db", label: "Cyan", hex: "#3bc9db" },
                         { id: "#4dabf7", label: "Blue", hex: "#4dabf7" },
-                        { id: "#b197fc", label: "Purple", hex: "#b197fc" }
+                        { id: "#b197fc", label: "Purple", hex: "#b197fc" },
+                        { id: "#e03154", label: "Crimson", hex: "#e03154" },
+                        { id: "#ff8a73", label: "Coral", hex: "#ff8a73" },
+                        { id: "#ffc4a3", label: "Peach", hex: "#ffc4a3" },
+                        { id: "#ffb300", label: "Amber", hex: "#ffb300" },
+                        { id: "#e6c15a", label: "Gold", hex: "#e6c15a" },
+                        { id: "#b8f34a", label: "Lime", hex: "#b8f34a" },
+                        { id: "#8ee3c1", label: "Mint", hex: "#8ee3c1" },
+                        { id: "#2fbf83", label: "Emerald", hex: "#2fbf83" },
+                        { id: "#20b2aa", label: "Teal", hex: "#20b2aa" },
+                        { id: "#6ff0e4", label: "Aqua", hex: "#6ff0e4" },
+                        { id: "#8fd6ff", label: "Sky", hex: "#8fd6ff" },
+                        { id: "#4c6fff", label: "Royal", hex: "#4c6fff" },
+                        { id: "#7a5cff", label: "Indigo", hex: "#7a5cff" },
+                        { id: "#c77dff", label: "Violet", hex: "#c77dff" },
+                        { id: "#ff4fd8", label: "Magenta", hex: "#ff4fd8" },
+                        { id: "#ff9fc6", label: "Rose", hex: "#ff9fc6" },
+                        { id: "#d6c6ff", label: "Lavender", hex: "#d6c6ff" },
+                        { id: "#b5835a", label: "Brown", hex: "#b5835a" },
+                        { id: "#b8c0cc", label: "Silver", hex: "#b8c0cc" },
+                        { id: "#6f8396", label: "Slate", hex: "#6f8396" }
                     ]
 
                     Column {

@@ -6,7 +6,7 @@ import qs
 // =============================================================================
 // Themes, matugen schemes, light/dark, the performance profile. A page rather
 // than a popup menu, for the same reason the Control Center pushes a page to
-// pick a Wi-Fi network: there are ten themes, each with a description and a
+// pick a Wi-Fi network: there are dozens of themes, each with a description and a
 // colour worth seeing, and a dropdown can show neither.
 //
 // The current choice is marked with a filled accent dot and a tinted row, not

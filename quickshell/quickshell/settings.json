@@ -11,7 +11,9 @@
         "radius": 4,
         "shadows": true,
         "slideDropdowns": true,
-        "spacing": 12
+        "spacing": 12,
+        "texture": "paper",
+        "textureStrength": 0.51
     },
     "bar": {
         "bellWidth": 50,
