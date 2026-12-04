@@ -114,6 +114,10 @@ pdf = [
 browser = [
 	{ run = 'brave-browser %s', desc = "Brave", orphan = true, for = "linux" },
 ]
+office = [
+	{ run = 'libreoffice %s', desc = "LibreOffice", orphan = true, for = "linux" },
+	{ run = 'xdg-open %s1',   desc = "Default app", for = "linux" },
+]
 reveal = [
 	{ run = 'nautilus %d1', desc = "Reveal in Nautilus", orphan = true, for = "linux" },
 	{ run = 'exiftool %s1; echo "Press enter to exit"; read _', desc = "Show EXIF", block = true, for = "unix" },
@@ -141,6 +145,11 @@ rules = [
 	{ mime = "image/*",   use = [ "image", "open", "reveal" ] },
 	{ mime = "{audio,video}/*", use = [ "play", "reveal" ] },
 	{ mime = "application/pdf", use = [ "pdf", "reveal" ] },
+	# Office documents. Matched by name as well as MIME, and above the archive
+	# rule, because `file` sometimes calls a .docx/.xlsx application/zip and it
+	# would otherwise land on "extract".
+	{ mime = "application/{msword,vnd.ms-*,vnd.openxmlformats-officedocument.*,vnd.oasis.opendocument.*,rtf}", use = [ "office", "reveal" ] },
+	{ url = "*.{doc,DOC,docx,DOCX,rtf,RTF,odt,ODT,xls,XLS,xlsx,XLSX,ods,ODS,ppt,PPT,pptx,PPTX,odp,ODP}", use = [ "office", "reveal" ] },
 	{ mime = "application/{json,ndjson,javascript,x-shellscript,toml,xml,yaml,wine-extension-ini}", use = [ "edit", "reveal" ] },
 	# Safety net for containers `file` cannot name. Yazi types a file by content,
 	# not by extension, and a raw MPEG transport stream (.ts, .m2ts, .mts) has no

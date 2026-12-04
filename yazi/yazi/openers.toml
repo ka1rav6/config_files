@@ -74,12 +74,12 @@ ext   = [ "md", "markdown", "mdown", "mkd" ]
 run   = "ghostwriter"
 batch = false
 
-# Chrome's built-in viewers for Office formats, which beats keeping a suite
-# installed for the occasional .docx. %p because a relative path on Chrome's
-# command line is read as a search query, not a file.
+# Office formats go to LibreOffice. This used to be google-chrome, but Chrome
+# has no viewer for local Office files: it downloads them instead of showing
+# them. `libreoffice` picks Writer, Calc or Impress from the file itself.
 [[rules]]
-ext = [ "doc", "docx", "ppt", "pptx", "xls", "xlsx", "odt", "ods", "odp" ]
-run = "google-chrome %p"
+ext = [ "doc", "docx", "rtf", "ppt", "pptx", "xls", "xlsx", "odt", "ods", "odp" ]
+run = "libreoffice"
 
 
 # ── Video ────────────────────────────────────────────────────────────────────

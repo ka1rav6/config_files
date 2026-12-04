@@ -23,6 +23,7 @@ set -eu
 
 UNIT=/etc/systemd/system/wifi-ap0.service
 NMCONF=/etc/NetworkManager/conf.d/90-ap0-hotspot.conf
+DISPATCH=/etc/NetworkManager/dispatcher.d/90-hotspot-yield
 PARENT=wlo1
 AP=ap0
 AP_MAC=28:92:00:46:9b:9d
@@ -34,7 +35,7 @@ fi
 
 if [ "${1:-}" = "--remove" ]; then
     systemctl disable --now wifi-ap0.service 2>/dev/null || true
-    rm -f "$UNIT" "$NMCONF"
+    rm -f "$UNIT" "$NMCONF" "$DISPATCH"
     systemctl daemon-reload
     nmcli general reload conf || true
     [ -e /sys/class/net/$AP ] && iw dev $AP del || true
@@ -82,6 +83,50 @@ HOTSPOT_UUID=$(nmcli -g connection.uuid connection show Hotspot 2>/dev/null || t
         echo "No Hotspot profile yet: ap0 left open to all profiles (autoconnect off)." >&2
     fi
 } > "$NMCONF"
+
+# Watchdog. While the hotspot runs on ap0 it holds the radio's only channel,
+# so once wlo1 loses its link it cannot join ANY network on another channel
+# ("SME: Authentication request to the driver failed") until the hotspot
+# stops -- Wi-Fi stays dead until reboot. When wlo1 goes down with the hotspot
+# up on ap0, this stops the hotspot, hands ap0 back, and undoes the 2.4 GHz
+# pin hotspot.py `up --move-wifi` put on the Wi-Fi profile.
+#
+# Runs as root, so the user-writable record of that pin is parsed with
+# `python3 -I` and only a well-formed UUID and a known band reach nmcli.
+USER_HOME=$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)
+MOVED="$USER_HOME/.cache/quickshell/hotspot-moved-wifi.json"
+cat > "$DISPATCH" <<'EOF'
+#!/bin/sh
+# Written by ~/.config/quickshell/scripts/ap0-setup.sh -- see the comment there.
+[ "$1" = wlo1 ] && [ "$2" = down ] || exit 0
+nmcli -t -f NAME,DEVICE connection show --active | grep -qx 'Hotspot:ap0' || exit 0
+
+logger -t hotspot-yield "wlo1 lost its link; stopping Hotspot on ap0 so Wi-Fi can reconnect"
+nmcli connection down Hotspot
+nmcli device set ap0 managed no
+
+MOVED='@MOVED@'
+[ -f "$MOVED" ] || exit 0
+set -- $(python3 -I - "$MOVED" <<'PY'
+import json, re, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit()
+u, b = str(d.get("uuid", "")), d.get("band", "")
+if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", u) and b in ("", "a", "bg"):
+    print(u, b or "-")
+PY
+)
+if [ $# -eq 2 ]; then
+    [ "$2" = - ] && set -- "$1" ""
+    nmcli connection modify "$1" 802-11-wireless.band "$2"
+fi
+rm -f "$MOVED"
+EOF
+sed -i "s|@MOVED@|$MOVED|" "$DISPATCH"
+chown root:root "$DISPATCH"
+chmod 0755 "$DISPATCH"
 
 systemctl daemon-reload
 systemctl enable --now wifi-ap0.service

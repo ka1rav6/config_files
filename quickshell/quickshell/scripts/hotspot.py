@@ -325,6 +325,13 @@ def cmd_up(iface, move_wifi=False):
 
 def _up(client, iface, move_wifi):
     channel = 0
+    if iface.startswith("ap") and station_channel(client) is None:
+        # Wi-Fi not joined: an AP on ap0 would hold a channel of its own and
+        # then wlo1 could not join any network on another one. Host on the
+        # idle main radio instead.
+        main = [d for d in wifi_devices(client) if not d.get_iface().startswith("ap")]
+        if main:
+            iface = main[0].get_iface()
     if iface.startswith("ap"):
         sta = station_channel(client)
         if sta is not None and sta[0] == "a":
