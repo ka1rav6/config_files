@@ -1,0 +1,10 @@
+#!/bin/python
+
+import os
+import sys
+
+dir = sys.argv[1]
+
+for file in os.listdir(dir):
+    if os.path.isfile(file) and os.access(file, os.X_OK):
+        os.remove(file)
