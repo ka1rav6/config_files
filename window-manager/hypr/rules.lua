@@ -245,6 +245,10 @@ end
 -- The panel also draws its own animated scrim, which is what fades IN STEP with
 -- it -- a static dim_around cannot. Both are wanted: this one covers the gap
 -- before the surface is mapped.
+-- "tree" is NOT here. The tree launcher has no card: it draws on the bare
+-- output, and the only opaque thing in its namespace is the scrim it animates
+-- itself. dim_around on top of that double-dims the desktop, and the static
+-- half of it snaps rather than fading with the panel.
 for _, component in ipairs({ "launcher", "power", "settings" }) do
     hl.layer_rule({
         name = "dim-qs-" .. component,

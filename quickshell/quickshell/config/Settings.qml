@@ -161,6 +161,10 @@ Singleton {
             property JsonObject features: JsonObject {
                 property bool dock: true
                 property bool launcher: true
+                // The tree launcher (modules/treelauncher), SUPER + SHIFT + R.
+                // Separate from `launcher`: they are two different ways into
+                // the same app list and either is useful without the other.
+                property bool treeLauncher: true
                 property bool overview: true      // workspace carousel, SUPER + SPACE
                 property bool emoji: true         // emoji picker, SUPER + F2
                 property bool osd: true

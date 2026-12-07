@@ -8,7 +8,7 @@ import qs
 // Workspace overview — a rotating carousel of every live workspace.  SUPER + SPACE
 // =============================================================================
 // Replaces the Quickshell launcher on this key; wofi is the launcher now
-// (SUPER + S), by choice.
+// (SUPER + B), by choice.
 //
 // THE SHAPE
 //   Workspace cards sit on a horizontal ring seen in perspective -- a carousel,

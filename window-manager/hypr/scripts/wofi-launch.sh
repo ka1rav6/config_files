@@ -2,7 +2,7 @@
 # =============================================================================
 # wofi-launch.sh — the single-instance front door to wofi.
 # =============================================================================
-# Bound to SUPER + S (drun) and SUPER + V (clipboard) through the `launcher`
+# Bound to SUPER + B (drun) and SUPER + V (clipboard) through the `launcher`
 # variable in ~/.config/hypr/defaults.lua and the binds in bindings.lua.
 #
 # THE PROBLEM THIS SOLVES
@@ -76,7 +76,7 @@
 #   is ignored rather than treated as the second half of a toggle.
 #
 # Usage:
-#   wofi-launch.sh drun     application launcher   (SUPER + S)
+#   wofi-launch.sh drun     application launcher   (SUPER + B)
 #   wofi-launch.sh clip     clipboard history      (SUPER + V)
 #   wofi-launch.sh status   what is running, for debugging
 # =============================================================================
@@ -194,7 +194,7 @@ drun)
 clip)
     # The clipboard pipeline lives here rather than in the keybind so that BOTH
     # wofi modes go through one guard. Previously SUPER+V knew nothing about
-    # SUPER+S, so its wofi could open directly on top of the launcher's.
+    # SUPER+B, so its wofi could open directly on top of the launcher's.
     #
     # THE SELECTION IS CHECKED BEFORE wl-copy RUNS. The original one-liner was a
     # straight pipe:

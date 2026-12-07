@@ -235,10 +235,10 @@
     //
     // NOT "also SUPER + SPACE", which this used to say: SUPER + SPACE is the
     // workspace overview (bindings.lua says so explicitly), and the Quickshell
-    // launcher is deliberately left unbound because wofi on SUPER + S is the
+    // launcher is deliberately left unbound because wofi on SUPER + B is the
     // keyboard launcher by choice. This button is the only thing that opens it.
     //
-    // Replaces nwg-drawer, which is still installed; wofi remains on SUPER + S
+    // Replaces nwg-drawer, which is still installed; wofi is on SUPER + B
     // and is what SUPER + V pipes cliphist through, so neither is orphaned.
     "custom/launcher": {
         "format": "󰣇",

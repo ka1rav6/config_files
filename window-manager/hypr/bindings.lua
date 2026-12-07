@@ -397,7 +397,11 @@ hl.bind(mod .. " + CTRL + SHIFT + DOWN", hl.dsp.exec_cmd(display .. "place down"
 hl.bind(mod .. " + SHIFT + R", hl.dsp.exec_cmd("hyprctl reload"))
 
 -- Applications and utilities.
-hl.bind(mod .. " + S", hl.dsp.exec_cmd(launcher))
+--
+-- wofi sat on SUPER + S for years; the tree launcher has that key now and wofi
+-- answers here instead. Keep both: wofi is the one that still works when the
+-- shell is not running, which is exactly when you need a launcher most.
+hl.bind(mod .. " + B", hl.dsp.exec_cmd(launcher))
 
 -- File browsing, three ways.
 --
@@ -420,7 +424,7 @@ hl.bind(mod .. " + C", hl.dsp.exec_cmd("google-chrome --new-window"))
 -- $HOME; `cd` into a project and run `claude` there for per-project sessions.
 -- (SUPER + W, C is still the desktop app's named workspace.)
 hl.bind(mod .. " + ALT + C", hl.dsp.exec_cmd(kitty .. " --title=claude -e zsh -ic claude"))
--- Clipboard history, through the SAME single-instance guard as SUPER + S. The
+-- Clipboard history, through the SAME single-instance guard as SUPER + B. The
 -- pipeline itself moved into scripts/wofi-launch.sh so that the two wofi modes
 -- know about each other -- previously this one could open a second wofi directly
 -- on top of the launcher's, since neither knew the other existed.
@@ -570,8 +574,14 @@ hl.bind(mod .. " + bracketright", hl.dsp.group.next())
 --     SUPER + SHIFT + K  Command Center   (SUPER+K is focus-up and stays
 --                                          that way; see the long note at
 --                                          the bind itself)
+--     SUPER + S          tree launcher    (it has the key wofi used to hold;
+--                                          SUPER+R is the resize submap and
+--                                          SUPER+SHIFT+R is hyprctl reload,
+--                                          so neither of those was free)
+--     SUPER + B          wofi             (SUPER+SHIFT+B is the visualiser,
+--                                          listed above)
 --
---   wofi remains on SUPER + S. It is not replaced: it is the fallback for when
+--   wofi is not replaced, only moved to SUPER + B: it is the fallback for when
 --   the shell is not running, and it is what SUPER+V (cliphist) pipes through.
 
 -- Build the shell command for an IPC call. Going through the binary rather
@@ -583,11 +593,16 @@ end
 
 hl.bind(mod .. " + A", hl.dsp.exec_cmd(qs("controlcenter", "toggle")))
 hl.bind(mod .. " + comma", hl.dsp.exec_cmd(qs("settings", "toggle")))
--- SUPER + SPACE is the workspace carousel, NOT the launcher. wofi on SUPER + S
--- is the launcher by choice, so the Quickshell one is left unbound rather than
--- competing with it -- it still exists and still answers
+-- SUPER + SPACE is the workspace carousel, NOT the launcher. The grid
+-- launcher (modules/launcher) is left unbound: wofi and the tree launcher are
+-- the two that get used. It still exists and still answers
 -- `quickshell ipc call launcher toggle` if it is ever wanted back.
 hl.bind(mod .. " + SPACE", hl.dsp.exec_cmd(qs("overview", "toggle")))
+-- The tree launcher (modules/treelauncher): the same apps and the same ranking
+-- as the grid `launcher`, drawn as a trie you walk by typing instead of a
+-- filtered column. It takes SUPER + S because that is the key the hands
+-- already go to for a launcher; wofi moved to SUPER + B.
+hl.bind(mod .. " + S", hl.dsp.exec_cmd(qs("tree", "toggle")))
 -- The left drawer: Home (the old dashboard), System, Media, Network, Tools.
 -- Also opens by resting the pointer on the left screen edge. `drawer toggle`
 -- falls back to the dashboard if the drawer is switched off in Settings.

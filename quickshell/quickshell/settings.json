@@ -206,12 +206,15 @@
         "osd": true,
         "overview": true,
         "settings": true,
+        "treeLauncher": true,
         "wallpaperManager": true,
         "widgets": true
     },
     "launcher": {
         "maxResults": 8,
         "recent": [
+            "gnome-system-monitor-kde",
+            "chrome-hnpfjngllnobngcgfapefoaidbinmjnm-Profile_1",
             "org.gnome.DejaDup"
         ],
         "searchFiles": false,

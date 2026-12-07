@@ -98,7 +98,7 @@ Column {
         SettingRow {
             width: parent.width
             label: "Launcher"
-            description: "Application search · SUPER + SPACE. wofi remains on SUPER + S either way."
+            description: "Application search · SUPER + SPACE. wofi is on SUPER + B either way."
             Toggle {
                 checked: Settings.features.launcher
                 onToggled: (v) => Settings.features.launcher = v

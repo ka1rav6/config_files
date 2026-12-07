@@ -43,7 +43,7 @@ fileBrowser = kitty .. " --title=yazi -e " .. yazi
 
 -- The launcher goes through a guard script rather than invoking wofi directly.
 --
--- SUPER + S used to run this command unconditionally on every press, so holding
+-- SUPER + B used to run this command unconditionally on every press, so holding
 -- the key -- or pressing it twice while the first wofi was still mapping -- got
 -- you two overlapping layer surfaces both holding a keyboard grab. The wofi
 -- flags and the clipboard pipeline now live in scripts/wofi-launch.sh, which

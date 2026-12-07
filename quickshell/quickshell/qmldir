@@ -75,6 +75,9 @@ singleton SysInfo       1.0 services/SysInfo.qml
 singleton Textures      1.0 services/Textures.qml
 singleton Matugen       1.0 services/Matugen.qml
 singleton WindowPolicy  1.0 services/WindowPolicy.qml
+# Desktop-entry ranking and the shared recent-launch list, used by BOTH
+# launchers (modules/launcher and modules/treelauncher).
+singleton AppSearch     1.0 services/AppSearch.qml
 # The widget picker's list of widget types and styles. Data only.
 singleton WidgetCatalog 1.0 modules/widgets/WidgetCatalog.qml
 
@@ -160,6 +163,8 @@ CursorFx        1.0 modules/cursorfx/CursorFx.qml
 MediaDropdown   1.0 modules/media/MediaDropdown.qml
 WallpaperPicker 1.0 modules/wallpaper/WallpaperPicker.qml
 Launcher        1.0 modules/launcher/Launcher.qml
+TreeLauncher    1.0 modules/treelauncher/TreeLauncher.qml
+TreeCanvas      1.0 modules/treelauncher/TreeCanvas.qml
 EmojiPicker     1.0 modules/emoji/EmojiPicker.qml
 EmojiBody       1.0 modules/emoji/EmojiBody.qml
 EmojiCell       1.0 modules/emoji/EmojiCell.qml

@@ -234,8 +234,17 @@ ShellRoot {
         sourceComponent: Launcher {}
     }
 
+    // The tree launcher. SUPER + SHIFT + R. Same apps, same ranking and the
+    // same recent list as the one above (services/AppSearch.qml) -- what
+    // differs is that it draws the app list as a radix trie you walk by
+    // typing, rather than as a filtered column.
+    Loader {
+        active: Settings.features.treeLauncher
+        sourceComponent: TreeLauncher {}
+    }
+
     // The workspace carousel. SUPER + SPACE used to open the launcher; wofi is
-    // the launcher now (SUPER + S), by choice, so the key went to this.
+    // the launcher now (SUPER + B), by choice, so the key went to this.
     Loader {
         active: Settings.features.overview
         sourceComponent: Overview {}
@@ -335,6 +344,27 @@ ShellRoot {
             if (!Shell.has("control-center")) return "control center is disabled";
             Shell.open("control-center");
             Shell.panels["control-center"].page = name;
+            return "ok";
+        }
+    }
+
+    // SUPER + SHIFT + R.
+    IpcHandler {
+        target: "tree"
+
+        function toggle(): string { return Shell.toggle("tree") ? "ok" : "tree launcher is disabled"; }
+        function open(): string { return Shell.open("tree") ? "ok" : "tree launcher is disabled"; }
+        function close(): void { Shell.close("tree"); }
+
+        // Open it already walked down a branch, the same way `drawer page`
+        // opens the drawer on a page. Added to check the typed state without
+        // a virtual keyboard: a focus grab routes wtype to the window
+        // underneath, not to the grabbing layer, so scripted keystrokes land
+        // in whatever you were last looking at.
+        function search(q: string): string {
+            if (!Shell.has("tree")) return "tree launcher is disabled";
+            Shell.open("tree");
+            Shell.panels["tree"].query = q;
             return "ok";
         }
     }
