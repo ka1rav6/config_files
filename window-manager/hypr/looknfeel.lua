@@ -3,9 +3,9 @@
 -- two accents; the inactive one is a near-background tone so unfocused windows
 -- recede. Alpha is the last byte of each rgba() literal.
 local theme = {
-    border_active_1 = "rgba(99ffe4ee)",
-    border_active_2 = "rgba(ffc799aa)",
-    border_inactive = "rgba(26262688)",
+    border_active_1 = "rgba(e8a598ee)",
+    border_active_2 = "rgba(ecc488aa)",
+    border_inactive = "rgba(3b212c88)",
 }
 -- THEME:END
 

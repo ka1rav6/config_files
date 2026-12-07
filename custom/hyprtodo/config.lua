@@ -17,19 +17,32 @@ preferences({
     -- Hyprland workspace name used when associating new tasks with a workspace.
     workspace = "todo",
 
-    -- Colors are CSS values. These preserve the built-in GitHub-style theme
-    -- while making every control dark and low-contrast until it is focused.
     theme = {
-        background = "#0d1117",
-        panel_bg = "#161b22",
-        foreground = "#c9d1d9",
-        muted = "#8b949e",
-        accent = "#58a6ff",
-        border = "#30363d",
-        control_bg = "#18212d",
-        control_hover = "#253449",
-        control_border = "#344b67",
-        control_primary = "#245078",
+        -- Take every colour from the active desktop theme: the nine-colour
+        -- palette in ~/.config/hyprtodo/theme.json, which theme-switch rewrites
+        -- on every `just theme <name>`. An open window repaints when it changes,
+        -- so hyprtodo follows the rest of the desktop with no restart.
+        --
+        -- The colours below used to pin the GitHub-style palette here. They are
+        -- commented out rather than deleted because this file is the last layer
+        -- and still wins over the palette, so leaving even one of them set would
+        -- make the toggle look broken. Put one back to override just that colour.
+        --
+        -- The toggle is also in Settings -> Appearance ("Follow system theme"),
+        -- which is the normal way to turn it off; this file beats that switch,
+        -- so delete this line rather than fighting the UI.
+        follow_system = true,
+
+        -- background = "#0d1117",
+        -- panel_bg = "#161b22",
+        -- foreground = "#c9d1d9",
+        -- muted = "#8b949e",
+        -- accent = "#58a6ff",
+        -- border = "#30363d",
+
+        -- control_bg, control_hover, control_border and control_primary were
+        -- also set here. Nothing in the app reads those four keys -- grep the
+        -- source -- so they were dropped rather than commented out.
     },
 
     -- These are the configurable keybinding values currently exposed by the app.

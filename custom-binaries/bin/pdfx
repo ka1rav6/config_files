@@ -1,0 +1,2700 @@
+#!/usr/bin/env python3
+"""
+pdfx -- one command for everything you do to a PDF.
+
+    pdfx <operation> [files...] [options]
+    pdfx help                  every operation, grouped
+    pdfx ops --json            machine-readable operation table (the yazi plugin reads this)
+
+WHY THIS EXISTS AND WHAT IT IS NOT
+    ~/.local/bin/omniconvert already converts between media and document
+    formats and is the right tool for "turn this into that". pdfx is the PDF
+    surgeon: split, merge, rotate, crop, stamp, redact, encrypt, compress,
+    extract, inspect. Conversion lives here too, because a PDF tool you have to
+    leave to turn a page into a PNG is not finished -- but the conversions are
+    delegated, never reimplemented, and pdf->markdown hands straight back to
+    omniconvert.
+
+ENGINE
+    PyMuPDF (MuPDF) does the page and content work in-process: no temp files, no
+    shelling out, and it is already installed. External programs are used only
+    where they are genuinely better at the job:
+
+        ghostscript   compression, grayscale, linearise, PostScript
+        mutool        structural repair and cleaning, EPUB
+        pdfjam        n-up and booklet imposition (LaTeX pdfpages)
+        poppler       pdftotext -layout, pdftohtml, pdftocairo -svg
+        LibreOffice   office documents in both directions
+        pandoc        markup in both directions
+        pdf2docx      pdf -> docx
+        ocrmypdf      OCR, when installed
+
+    Every one of those is optional. An operation whose backend is missing says
+    which package provides it and exits 3 instead of failing obscurely, so the
+    tool degrades one operation at a time rather than all at once.
+
+SAFETY
+    Nothing is ever edited in place silently. An operation that rewrites a PDF
+    writes a new file next to it (`report.pdf` -> `report.rotated.pdf`) unless
+    you pass -o/--out, and refuses to clobber an existing path without --force.
+    `--inplace` is honoured, but it writes a temp file first and only renames
+    over the original once the result opens cleanly, so an interrupted run
+    cannot leave a half-written PDF where your document was.
+
+PAGE RANGES
+    Anywhere a RANGE is taken:  1-3,7,10-  |  odd  |  even  |  all  |  -1 (last)
+    Pages are 1-based, as printed on the page, never 0-based like the library.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import warnings
+from dataclasses import dataclass, field
+from pathlib import Path
+
+warnings.filterwarnings("ignore", category=FutureWarning)
+
+try:
+    import pymupdf  # PyMuPDF >= 1.24 exposes this name
+except ImportError:  # pragma: no cover - older PyMuPDF
+    try:
+        import fitz as pymupdf
+    except ImportError:
+        sys.stderr.write(
+            "pdfx: PyMuPDF is required.\n  pip install --user pymupdf\n"
+        )
+        raise SystemExit(3)
+
+# ---------------------------------------------------------------------------
+# Terminal output
+#
+# Colour only when stdout is a terminal, so `pdfx info x.pdf | grep` and the
+# yazi plugin's Command():output() both get clean text.
+# ---------------------------------------------------------------------------
+_TTY = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
+
+
+def _c(code: str, s: str) -> str:
+    return f"\033[{code}m{s}\033[0m" if _TTY else s
+
+
+def bold(s): return _c("1", s)
+def dim(s): return _c("2", s)
+def red(s): return _c("31", s)
+def green(s): return _c("32", s)
+def yellow(s): return _c("33", s)
+def blue(s): return _c("36", s)
+
+
+def say(msg: str) -> None:
+    print(msg)
+
+
+def warn(msg: str) -> None:
+    print(f"{yellow('warning')} {msg}", file=sys.stderr)
+
+
+class Fail(Exception):
+    """An error with a message the user can act on. Exit code 1."""
+
+
+class Missing(Fail):
+    """A backend program is not installed. Exit code 3, so scripts can tell
+    "you need to install something" apart from "that did not work"."""
+
+
+# ---------------------------------------------------------------------------
+# External programs
+# ---------------------------------------------------------------------------
+
+# program -> what to install it from, shown verbatim when it is missing.
+PACKAGES = {
+    "gs": "ghostscript",
+    "mutool": "mupdf-tools",
+    "pdfjam": "texlive-extra-utils",
+    "pdftotext": "poppler-utils",
+    "pdftohtml": "poppler-utils",
+    "pdftocairo": "poppler-utils",
+    "pdfinfo": "poppler-utils",
+    "pdftk": "pdftk-java",
+    "soffice": "libreoffice",
+    "pandoc": "pandoc",
+    "ocrmypdf": "ocrmypdf",
+    "tesseract": "tesseract-ocr",
+    "magick": "imagemagick",
+    "exiftool": "libimage-exiftool-perl",
+    "omniconvert": "already in ~/.local/bin -- check your PATH",
+}
+
+
+def have(prog: str) -> bool:
+    return shutil.which(prog) is not None
+
+
+def need(prog: str, why: str = "") -> str:
+    path = shutil.which(prog)
+    if not path:
+        pkg = PACKAGES.get(prog, prog)
+        tail = f" ({why})" if why else ""
+        raise Missing(f"{prog} is not installed{tail}.\n  install: {pkg}")
+    return path
+
+
+def run(cmd: list, quiet: bool = True, cwd: Path | None = None) -> str:
+    """Run a backend and raise Fail with its own last words on failure.
+
+    Backends are verbose and mostly uninteresting, so output is captured and
+    only shown when something went wrong -- the last few lines of it, because
+    the useful line in a LaTeX or Ghostscript failure is always near the end.
+    """
+    try:
+        p = subprocess.run(
+            [str(c) for c in cmd],
+            capture_output=True,
+            text=True,
+            cwd=str(cwd) if cwd else None,
+        )
+    except OSError as e:
+        raise Fail(f"could not run {cmd[0]}: {e}") from e
+    if p.returncode != 0:
+        tail = "\n".join((p.stderr or p.stdout or "").strip().splitlines()[-6:])
+        raise Fail(f"{Path(str(cmd[0])).name} failed:\n{tail or '(no output)'}")
+    if not quiet and p.stdout:
+        sys.stdout.write(p.stdout)
+    return p.stdout
+
+
+# ---------------------------------------------------------------------------
+# Paths and page ranges
+# ---------------------------------------------------------------------------
+
+def open_pdf(path: Path, password: str | None = None) -> "pymupdf.Document":
+    """Open a PDF, decrypting if a password was given.
+
+    An encrypted file is reported as such rather than as a parse error, because
+    "needs a password" and "is corrupt" look identical from the library's
+    is_encrypted flag alone once authentication has failed.
+    """
+    if not path.exists():
+        raise Fail(f"no such file: {path}")
+    try:
+        doc = pymupdf.open(str(path))
+    except Exception as e:
+        raise Fail(f"cannot open {path.name}: {e}") from e
+    if doc.needs_pass:
+        if password is None:
+            raise Fail(
+                f"{path.name} is password-protected. Pass --password, or "
+                f"`pdfx decrypt` it first."
+            )
+        if not doc.authenticate(password):
+            raise Fail(f"wrong password for {path.name}")
+    return doc
+
+
+def parse_range(spec: str | None, total: int) -> list:
+    """"1-3,7,10-" -> [0,1,2,6,9,...]. Returns 0-based indices, in order,
+    duplicates removed, because every caller feeds them straight to the library.
+
+    Pages are 1-based on the command line and negative counts from the end, so
+    `-1` is the last page and `2--2` is everything but the first and last.
+    """
+    if spec is None or spec.strip() in ("", "all", "*"):
+        return list(range(total))
+    spec = spec.strip().lower()
+    if spec == "odd":
+        return [i for i in range(total) if i % 2 == 0]
+    if spec == "even":
+        return [i for i in range(total) if i % 2 == 1]
+
+    def one(tok: str) -> int:
+        n = int(tok)
+        if n == 0:
+            raise Fail("page 0 does not exist; pages are numbered from 1")
+        return (total + n) if n < 0 else (n - 1)
+
+    out: list = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        m = re.fullmatch(r"(-?\d+)\s*-\s*(-?\d+)?", part)
+        if m:
+            a = one(m.group(1))
+            b = one(m.group(2)) if m.group(2) else total - 1
+            step = 1 if b >= a else -1
+            out.extend(range(a, b + step, step))
+        elif re.fullmatch(r"-?\d+", part):
+            out.append(one(part))
+        else:
+            raise Fail(f"cannot read page range {part!r}")
+    bad = [i for i in out if i < 0 or i >= total]
+    if bad:
+        raise Fail(
+            f"page {bad[0] + 1} is out of range; the document has {total} page"
+            f"{'s' if total != 1 else ''}"
+        )
+    seen, uniq = set(), []
+    for i in out:
+        if i not in seen:
+            seen.add(i)
+            uniq.append(i)
+    return uniq
+
+
+def out_path(src: Path, tag: str, ext: str = ".pdf", explicit: str | None = None,
+             force: bool = False, inplace: bool = False) -> Path:
+    """Where a rewriting operation's result goes, and whether it may go there."""
+    if inplace:
+        return src
+    if explicit:
+        p = Path(explicit).expanduser()
+        if p.is_dir():
+            p = p / f"{src.stem}.{tag}{ext}"
+    else:
+        p = src.with_name(f"{src.stem}.{tag}{ext}")
+    if p.exists() and not force:
+        if p.resolve() == Path(src).resolve():
+            raise Fail(
+                f"-o names the input file. That would replace {src.name} with "
+                f"the result; pass --inplace if you mean to, which writes a "
+                f"temp file first, or --force to overwrite it directly."
+            )
+        raise Fail(f"{p} exists; pass --force to overwrite, or -o to name another")
+    return p
+
+
+def save_doc(doc, dest: Path, src: Path | None, inplace: bool,
+             garbage: int = 3, deflate: bool = True) -> Path:
+    """Write `doc` to `dest`, atomically when that overwrites the input.
+
+    PyMuPDF cannot save over a file it has open, and a crash midway through a
+    direct save would destroy the original, so an in-place save always goes to
+    a temp file in the same directory -- same filesystem, so the rename is
+    atomic -- and is reopened before the rename to prove it is a readable PDF.
+    """
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # `src` is "the file this must not corrupt", not "the input". Operations that
+    # build a new document pass their own destination when they have no input to
+    # compare against, so `-o <existing file> --force` still goes through the
+    # temp file rather than truncating the target in place.
+    overwriting_input = src is not None and dest.resolve() == Path(src).resolve()
+    if inplace or overwriting_input:
+        fd, tmp = tempfile.mkstemp(dir=str(dest.parent), suffix=".pdfx.pdf")
+        os.close(fd)
+        tmp = Path(tmp)
+        try:
+            doc.save(str(tmp), garbage=garbage, deflate=deflate)
+            doc.close()
+            with pymupdf.open(str(tmp)) as check:
+                if check.page_count == 0:
+                    raise Fail("refusing to replace the original with a 0-page file")
+            os.replace(tmp, dest)
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+    else:
+        doc.save(str(dest), garbage=garbage, deflate=deflate)
+        doc.close()
+    return dest
+
+
+def human(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+def done(path: Path, src: Path | None = None, note: str = "") -> None:
+    """The one line every write prints, so output is predictable to parse."""
+    size = human(path.stat().st_size) if path.exists() else "?"
+    extra = f"  {dim(note)}" if note else ""
+    if src and path.exists() and Path(src).exists():
+        before = Path(src).stat().st_size
+        after = path.stat().st_size
+        if before and abs(after - before) / before > 0.02:
+            pct = (after - before) * 100.0 / before
+            extra = f"  {dim(f'{human(before)} -> {size} ({pct:+.0f}%)')}" + extra
+    print(f"{green('wrote')} {path}  {dim(size)}{extra}")
+
+
+# ===========================================================================
+# INSPECT
+# ===========================================================================
+
+def op_info(a) -> None:
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    md = doc.metadata or {}
+    perms = doc.permissions
+    flags = [
+        ("print", pymupdf.PDF_PERM_PRINT),
+        ("copy", pymupdf.PDF_PERM_COPY),
+        ("modify", pymupdf.PDF_PERM_MODIFY),
+        ("annotate", pymupdf.PDF_PERM_ANNOTATE),
+        ("fill forms", pymupdf.PDF_PERM_FORM),
+        ("accessibility", pymupdf.PDF_PERM_ACCESSIBILITY),
+        ("assemble", pymupdf.PDF_PERM_ASSEMBLE),
+        ("print hi-res", pymupdf.PDF_PERM_PRINT_HQ),
+    ]
+    sizes = sorted({(round(p.rect.width), round(p.rect.height)) for p in doc})
+    rows = [
+        ("file", str(src)),
+        ("size", human(src.stat().st_size)),
+        ("pages", str(doc.page_count)),
+        ("pdf version", f"1.{doc.pdf_version() % 10}" if hasattr(doc, "pdf_version") else "?"),
+        ("page sizes", ", ".join(f"{w}x{h}pt ({paper_name(w, h)})" for w, h in sizes[:4])),
+        ("encrypted", "yes" if doc.is_encrypted else "no"),
+        ("permissions", ", ".join(n for n, bit in flags if perms & bit) or "none"),
+        ("form fields", str(sum(1 for _ in iter_widgets(doc)))),
+        ("annotations", str(sum(len(list(p.annots())) for p in doc))),
+        ("bookmarks", str(len(doc.get_toc()))),
+        ("attachments", str(doc.embfile_count())),
+        ("has text layer", "yes" if any(p.get_text().strip() for p in doc) else "no (looks scanned)"),
+    ]
+    for key in ("title", "author", "subject", "keywords", "creator",
+                "producer", "creationDate", "modDate"):
+        if md.get(key):
+            rows.append((key.lower(), str(md[key])[:90]))
+    width = max(len(k) for k, _ in rows)
+    for k, v in rows:
+        print(f"{dim(k.rjust(width))}  {v}")
+    doc.close()
+
+
+# Common paper sizes in points, for naming a page size in info/pages output.
+PAPERS = {
+    "A0": (2384, 3370), "A1": (1684, 2384), "A2": (1191, 1684),
+    "A3": (842, 1191), "A4": (595, 842), "A5": (420, 595), "A6": (298, 420),
+    "Letter": (612, 792), "Legal": (612, 1008), "Tabloid": (792, 1224),
+    "Executive": (522, 756), "B5": (499, 709),
+}
+
+
+def paper_name(w: float, h: float, tol: int = 6) -> str:
+    """The nearest standard paper name, or the measurement in mm if none fits.
+
+    Orientation is ignored on purpose: a rotated A4 page is still A4, and
+    saying "A4 landscape" in a size column only makes the column wider.
+    """
+    for name, (pw, ph) in PAPERS.items():
+        for a, b in ((pw, ph), (ph, pw)):
+            if abs(w - a) <= tol and abs(h - b) <= tol:
+                return name if w <= h else f"{name} landscape"
+    return f"{w * 25.4 / 72:.0f}x{h * 25.4 / 72:.0f}mm"
+
+
+def iter_widgets(doc):
+    for page in doc:
+        for w in page.widgets():
+            yield page.number, w
+
+
+def op_pages(a) -> None:
+    doc = open_pdf(Path(a.file), a.password)
+    print(f"{dim('page')}  {dim('size')}            {dim('rot')}  {dim('chars')}  "
+          f"{dim('imgs')}  {dim('annots')}")
+    for page in doc:
+        r = page.rect
+        size = f"{round(r.width)}x{round(r.height)}"
+        chars = len(page.get_text())
+        print(f"{page.number + 1:>4}  {size:<10} {paper_name(r.width, r.height):<10} "
+              f"{page.rotation:>3}  {chars:>5}  {len(page.get_images()):>4}  "
+              f"{len(list(page.annots())):>6}")
+    doc.close()
+
+
+def op_text(a) -> None:
+    """Text extraction. pdftotext -layout when it is installed, because its
+    column reconstruction is better than anything done page-order; PyMuPDF
+    otherwise, so the operation still works without poppler."""
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    pages = parse_range(a.pages, doc.page_count)
+    mode = a.mode or ("layout" if have("pdftotext") else "plain")
+    if mode == "layout" and have("pdftotext") and not a.password:
+        chunks = []
+        for i in pages:
+            chunks.append(run(["pdftotext", "-layout", "-f", str(i + 1),
+                               "-l", str(i + 1), str(src), "-"]))
+        text = "\f".join(chunks)
+    else:
+        flags = {"plain": "text", "layout": "text", "blocks": "blocks",
+                 "words": "words", "html": "html", "xml": "xml",
+                 "json": "json", "dict": "json"}[mode]
+        if flags in ("blocks", "words"):
+            text = "\n".join(
+                " ".join(str(x) for x in b)
+                for i in pages for b in doc[i].get_text(flags)
+            )
+        else:
+            text = "\f".join(doc[i].get_text(flags) for i in pages)
+    doc.close()
+    if a.out:
+        p = Path(a.out).expanduser()
+        p.write_text(text, encoding="utf-8")
+        done(p, note=f"{len(text)} chars")
+    else:
+        sys.stdout.write(text)
+
+
+def op_search(a) -> None:
+    """grep across a PDF, with page numbers. Reads the text layer, so it finds
+    nothing in a scan -- `pdfx ocr` first, and info says when that is the case."""
+    doc = open_pdf(Path(a.file), a.password)
+    flags = 0 if a.case else re.IGNORECASE
+    try:
+        rx = re.compile(a.pattern, flags)
+    except re.error as e:
+        raise Fail(f"bad pattern: {e}") from e
+    hits = 0
+    for page in doc:
+        for line in page.get_text().splitlines():
+            if rx.search(line):
+                hits += 1
+                print(f"{blue(str(page.number + 1)):>3}: {line.strip()[:160]}")
+    doc.close()
+    if not hits:
+        warn("no match in the text layer (a scanned PDF has none; try `pdfx ocr`)")
+        raise SystemExit(1)
+
+
+def op_fonts(a) -> None:
+    doc = open_pdf(Path(a.file), a.password)
+    seen = {}
+    for page in doc:
+        for f in page.get_fonts(full=False):
+            # xref, ext, type, basefont, name, encoding
+            seen.setdefault(f[3], {"type": f[2], "embedded": f[1] != "n/a",
+                                   "enc": f[5], "pages": set()})["pages"].add(page.number + 1)
+    doc.close()
+    if not seen:
+        return say(dim("no fonts (an image-only PDF has none)"))
+    for name, v in sorted(seen.items()):
+        tag = green("embedded") if v["embedded"] else yellow("not embedded")
+        pages = len(v["pages"])
+        print(f"{bold(name):<40} {v['type']:<12} {tag}  "
+              + dim(f"{pages} page{'s' if pages != 1 else ''}"))
+
+
+def op_images(a) -> None:
+    """Pull the embedded images out at their stored resolution. This is not
+    rendering: `pdfx to png` rasterises whole pages, this recovers the original
+    bitmaps, which is what you want when the PDF is a wrapper around photos."""
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    dest = Path(a.out).expanduser() if a.out else src.with_name(f"{src.stem}.images")
+    dest.mkdir(parents=True, exist_ok=True)
+    pages = parse_range(a.pages, doc.page_count)
+    n, skipped = 0, 0
+    for i in pages:
+        for k, img in enumerate(doc[i].get_images(full=True)):
+            xref = img[0]
+            try:
+                info = doc.extract_image(xref)
+            except Exception:
+                skipped += 1
+                continue
+            if min(info["width"], info["height"]) < a.min_size:
+                skipped += 1
+                continue
+            p = dest / f"{src.stem}-p{i + 1:03d}-{k + 1}.{info['ext']}"
+            p.write_bytes(info["image"])
+            n += 1
+    doc.close()
+    if not n:
+        raise Fail(f"no embedded images{f' over {a.min_size}px' if a.min_size else ''}"
+                   f" -- for page renders use `pdfx to png`")
+    say(f"{green('wrote')} {n} image{'s' if n != 1 else ''} to {dest}"
+        + (f"  {dim(f'{skipped} skipped as too small')}" if skipped else ""))
+
+
+def op_toc(a) -> None:
+    """Show the bookmark tree, or replace it from an indented text file.
+
+    The dump and the input format are the same thing on purpose: `pdfx toc x.pdf
+    > t.txt`, edit, `pdfx toc x.pdf --set t.txt` round-trips.
+    """
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    if a.set:
+        toc = []
+        for lineno, raw in enumerate(Path(a.set).read_text(encoding="utf-8").splitlines(), 1):
+            if not raw.strip():
+                continue
+            depth = (len(raw) - len(raw.lstrip(" \t"))) // 2 + 1
+            m = re.match(r"^(.*?)\s*::\s*(-?\d+)\s*$", raw.strip())
+            if not m:
+                raise Fail(f"{a.set}:{lineno}: expected `Title :: page`")
+            toc.append([depth, m.group(1), parse_range(m.group(2), doc.page_count)[0] + 1])
+        doc.set_toc(toc)
+        dest = out_path(src, "toc", explicit=a.out, force=a.force, inplace=a.inplace)
+        done(save_doc(doc, dest, src, a.inplace), note=f"{len(toc)} bookmarks")
+        return
+    toc = doc.get_toc()
+    doc.close()
+    if not toc:
+        return say(dim("no bookmarks"))
+    for depth, title, page in toc:
+        print(f"{'  ' * (depth - 1)}{title} :: {page}")
+
+
+def op_links(a) -> None:
+    doc = open_pdf(Path(a.file), a.password)
+    n = 0
+    for page in doc:
+        for l in page.get_links():
+            kind = {pymupdf.LINK_URI: "uri", pymupdf.LINK_GOTO: "goto",
+                    pymupdf.LINK_LAUNCH: "launch", pymupdf.LINK_GOTOR: "gotor",
+                    pymupdf.LINK_NAMED: "named"}.get(l["kind"], str(l["kind"]))
+            target = l.get("uri") or (f"page {l.get('page', -1) + 1}" if "page" in l else "?")
+            print(f"{blue(str(page.number + 1)):>3}  {kind:<7} {target}")
+            n += 1
+    doc.close()
+    if not n:
+        say(dim("no links"))
+
+
+def op_annots(a) -> None:
+    doc = open_pdf(Path(a.file), a.password)
+    n = 0
+    for page in doc:
+        for an in page.annots():
+            info = an.info
+            content = (info.get("content") or "").replace("\n", " ")[:80]
+            print(f"{blue(str(page.number + 1)):>3}  {an.type[1]:<14} "
+                  f"{dim(info.get('title') or ''):<16} {content}")
+            n += 1
+    doc.close()
+    if not n:
+        say(dim("no annotations"))
+
+
+def op_forms(a) -> None:
+    """List form fields with their current values, in the `name=value` syntax
+    `pdfx fill` takes, so listing then filling needs no translation step."""
+    doc = open_pdf(Path(a.file), a.password)
+    rows = []
+    for pageno, w in iter_widgets(doc):
+        kind = {
+            pymupdf.PDF_WIDGET_TYPE_TEXT: "text",
+            pymupdf.PDF_WIDGET_TYPE_CHECKBOX: "checkbox",
+            pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON: "radio",
+            pymupdf.PDF_WIDGET_TYPE_COMBOBOX: "combo",
+            pymupdf.PDF_WIDGET_TYPE_LISTBOX: "list",
+            pymupdf.PDF_WIDGET_TYPE_SIGNATURE: "signature",
+            pymupdf.PDF_WIDGET_TYPE_BUTTON: "button",
+        }.get(w.field_type, str(w.field_type))
+        rows.append((pageno + 1, w.field_name or "(unnamed)", kind,
+                     str(w.field_value or ""), w.choice_values or []))
+    doc.close()
+    if not rows:
+        return say(dim("no form fields"))
+    for pageno, name, kind, value, choices in rows:
+        extra = dim(f"  choices: {', '.join(map(str, choices))}") if choices else ""
+        print(f"{blue(str(pageno)):>3}  {kind:<9} {bold(name)}={value}{extra}")
+
+
+def op_attachments(a) -> None:
+    doc = open_pdf(Path(a.file), a.password)
+    names = doc.embfile_names()
+    if not names and not a.extract:
+        doc.close()
+        return say(dim("no attachments"))
+    if a.extract:
+        dest = Path(a.out).expanduser() if a.out else Path(a.file).with_name(
+            f"{Path(a.file).stem}.attachments")
+        dest.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            (dest / Path(name).name).write_bytes(doc.embfile_get(name))
+        doc.close()
+        if not names:
+            raise Fail("no attachments to extract")
+        return say(f"{green('wrote')} {len(names)} attachment(s) to {dest}")
+    for name in names:
+        info = doc.embfile_info(name)
+        print(f"{bold(name)}  {dim(human(info.get('size', 0)))}  "
+              f"{dim(info.get('desc') or '')}")
+    doc.close()
+
+
+def op_diff(a) -> None:
+    """Compare two PDFs. Page count and per-page text, not pixels: a visual
+    diff needs a renderer and a viewer, and what you almost always want to know
+    is which pages changed and how the words moved."""
+    import difflib
+    da, db = open_pdf(Path(a.file), a.password), open_pdf(Path(a.other), a.password)
+    if da.page_count != db.page_count:
+        print(yellow(f"page count differs: {da.page_count} vs {db.page_count}"))
+    changed = 0
+    for i in range(min(da.page_count, db.page_count)):
+        ta, tb = da[i].get_text().splitlines(), db[i].get_text().splitlines()
+        if ta == tb:
+            continue
+        changed += 1
+        print(bold(f"--- page {i + 1}"))
+        if not a.brief:
+            for line in difflib.unified_diff(ta, tb, lineterm="", n=1,
+                                             fromfile="a", tofile="b"):
+                if line.startswith("+") and not line.startswith("+++"):
+                    print(green(line))
+                elif line.startswith("-") and not line.startswith("---"):
+                    print(red(line))
+                elif line.startswith("@@"):
+                    print(dim(line))
+    da.close()
+    db.close()
+    if not changed and da.page_count == db.page_count:
+        return say(green("identical text on every page"))
+    say(dim(f"{changed} page(s) differ"))
+    raise SystemExit(1)
+
+
+# ===========================================================================
+# PAGE SURGERY
+# ===========================================================================
+
+def op_merge(a) -> None:
+    """Join PDFs end to end, bookmarks included.
+
+    Each input may carry its own page range after a colon --
+    `pdfx merge a.pdf:1-3 b.pdf:-1 -o out.pdf` -- so selecting and joining is
+    one command instead of a pile of temp files.
+    """
+    if not a.out:
+        raise Fail("merge needs -o/--out: it cannot guess which input "
+                   "to name the result after")
+    if len(a.files) < 2:
+        raise Fail("merge needs at least two inputs "
+                   "(use `pdfx extract` for a range out of one file)")
+    dest = Path(a.out).expanduser()
+    if dest.exists() and not a.force:
+        raise Fail(f"{dest} exists; pass --force")
+    out = pymupdf.open()
+    toc: list = []
+    for spec in a.files:
+        path, _, rng = str(spec).partition(":")
+        src = Path(path)
+        doc = open_pdf(src, a.password)
+        pages = parse_range(rng or None, doc.page_count)
+        start = out.page_count
+        for i in pages:
+            out.insert_pdf(doc, from_page=i, to_page=i)
+        # One top-level bookmark per input, plus that input's own tree beneath
+        # it, so a merged document is still navigable. Page numbers are shifted
+        # by where the input landed.
+        if not a.flat:
+            toc.append([1, src.stem, start + 1])
+            for depth, title, page in doc.get_toc():
+                if page - 1 in pages:
+                    toc.append([depth + 1, title, start + pages.index(page - 1) + 1])
+        doc.close()
+    if not out.page_count:
+        raise Fail("nothing to merge: every input range was empty")
+    if toc:
+        out.set_toc(toc)
+    done(save_doc(out, dest, dest, False), note=f"{len(a.files)} files")
+
+
+def op_split(a) -> None:
+    """Cut one PDF into several. The five modes are mutually exclusive and one
+    is always chosen, defaulting to one file per page."""
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    total = doc.page_count
+    dest_dir = Path(a.out).expanduser() if a.out else src.parent
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    groups: list = []
+    labels: list = []
+    if a.at:
+        cuts = sorted({parse_range(t, total)[0] for t in a.at.split(",") if t.strip()})
+        bounds = [0] + [c for c in cuts if 0 < c < total] + [total]
+        for n, (s, e) in enumerate(zip(bounds, bounds[1:]), 1):
+            if e > s:
+                groups.append(list(range(s, e)))
+                labels.append(f"{n:02d}")
+    elif a.chunks:
+        if a.chunks < 1:
+            raise Fail("--chunks must be at least 1")
+        per = -(-total // a.chunks)
+        for n, s in enumerate(range(0, total, per), 1):
+            groups.append(list(range(s, min(s + per, total))))
+            labels.append(f"{n:02d}")
+    elif a.bookmarks:
+        toc = [t for t in doc.get_toc() if t[0] <= (a.depth or 1)]
+        if not toc:
+            raise Fail("no bookmarks at that depth to split on "
+                       "(see `pdfx toc`); try --every or --chunks")
+        marks = [(t[1], t[2] - 1) for t in toc]
+        for n, (title, start) in enumerate(marks):
+            end = marks[n + 1][1] if n + 1 < len(marks) else total
+            if end > start:
+                groups.append(list(range(start, end)))
+                labels.append(re.sub(r"[^\w.-]+", "_", title)[:60] or f"{n + 1:02d}")
+    elif a.pages:
+        groups.append(parse_range(a.pages, total))
+        labels.append("part")
+    else:
+        every = a.every or 1
+        if every < 1:
+            raise Fail("--every must be at least 1")
+        for n, s in enumerate(range(0, total, every), 1):
+            groups.append(list(range(s, min(s + every, total))))
+            labels.append(f"{s + 1:03d}" if every == 1 else f"{s + 1:03d}-{min(s + every, total):03d}")
+
+    written = []
+    for label, pages in zip(labels, groups):
+        part = pymupdf.open()
+        for i in pages:
+            part.insert_pdf(doc, from_page=i, to_page=i)
+        p = dest_dir / f"{src.stem}.{label}.pdf"
+        if p.exists() and not a.force:
+            raise Fail(f"{p} exists; pass --force")
+        part.save(str(p), garbage=3, deflate=True)
+        part.close()
+        written.append(p)
+    doc.close()
+    for p in written:
+        done(p)
+    say(dim(f"{len(written)} files in {dest_dir}"))
+
+
+def op_extract(a) -> None:
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    pages = parse_range(a.pages, doc.page_count)
+    if not pages:
+        raise Fail("that range selects no pages")
+    out = pymupdf.open()
+    for i in pages:
+        out.insert_pdf(doc, from_page=i, to_page=i)
+    doc.close()
+    dest = out_path(src, f"p{pages[0] + 1}" + (f"-{pages[-1] + 1}" if len(pages) > 1 else ""),
+                    explicit=a.out, force=a.force)
+    done(save_doc(out, dest, src, False), note=f"{len(pages)} pages")
+
+
+def op_delete(a) -> None:
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    pages = parse_range(a.pages, doc.page_count)
+    if len(pages) >= doc.page_count:
+        raise Fail("that would delete every page")
+    doc.delete_pages(pages)
+    dest = out_path(src, "trimmed", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace), src, f"-{len(pages)} pages")
+
+
+def op_insert(a) -> None:
+    """Put another PDF's pages inside this one. --at 0 prepends, --at -1 appends."""
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    other = open_pdf(Path(a.other), a.password)
+    at = doc.page_count if a.at in (None, -1) else (
+        0 if int(a.at) == 0 else parse_range(str(a.at), doc.page_count + 1)[0])
+    pages = parse_range(a.pages, other.page_count)
+    for n, i in enumerate(pages):
+        doc.insert_pdf(other, from_page=i, to_page=i, start_at=at + n)
+    other.close()
+    dest = out_path(src, "merged", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace), src, f"+{len(pages)} pages at {at + 1}")
+
+
+def op_reorder(a) -> None:
+    """Rebuild the page order from an explicit list. Pages left out are dropped,
+    which is what makes this also a reorder-and-select in one step."""
+    src = Path(a.file)
+    if not a.order:
+        raise Fail("reorder needs --order, e.g. --order 3,1,2,5-")
+    doc = open_pdf(src, a.password)
+    order = parse_range(a.order, doc.page_count)
+    if not order:
+        raise Fail("that order selects no pages")
+    out = pymupdf.open()
+    for i in order:
+        out.insert_pdf(doc, from_page=i, to_page=i)
+    dropped = doc.page_count - len(order)
+    doc.close()
+    dest = out_path(src, "reordered", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(out, dest, src, a.inplace), src,
+         f"{len(order)} pages" + (f", {dropped} dropped" if dropped > 0 else ""))
+
+
+def op_reverse(a) -> None:
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    out = pymupdf.open()
+    for i in range(doc.page_count - 1, -1, -1):
+        out.insert_pdf(doc, from_page=i, to_page=i)
+    doc.close()
+    dest = out_path(src, "reversed", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(out, dest, src, a.inplace), src)
+
+
+def op_rotate(a) -> None:
+    """Rotate pages. The angle is absolute unless --relative, because "make
+    these pages landscape" is the common case and "turn them a bit further"
+    is not."""
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    deg = int(a.degrees)
+    if deg % 90:
+        raise Fail("rotation must be a multiple of 90")
+    for i in parse_range(a.pages, doc.page_count):
+        page = doc[i]
+        page.set_rotation(((page.rotation + deg) if a.relative else deg) % 360)
+    dest = out_path(src, "rotated", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace), src, f"{deg}deg")
+
+
+def op_blank(a) -> None:
+    """Insert blank pages, sized like the page they follow so the result still
+    prints as one document."""
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    at = doc.page_count if a.at is None else parse_range(str(a.at), doc.page_count + 1)[0]
+    ref = doc[min(max(at - 1, 0), doc.page_count - 1)].rect
+    for n in range(a.count or 1):
+        doc.new_page(pno=at + n, width=ref.width, height=ref.height)
+    dest = out_path(src, "blanks", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace), src, f"+{a.count or 1} blank")
+
+
+def op_crop(a) -> None:
+    """Crop by margins, by an explicit box, or to the ink (--trim).
+
+    Cropping a PDF only moves the CropBox: the content outside it is still in
+    the file and a determined reader can put it back. `pdfx redact` is what
+    actually removes content, and that distinction matters if you are cropping
+    to hide something rather than to tidy a scan.
+    """
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    pages = parse_range(a.pages, doc.page_count)
+    if a.box:
+        nums = [float(x) for x in re.split(r"[,\s]+", a.box.strip()) if x]
+        if len(nums) != 4:
+            raise Fail("--box wants four numbers: x0,y0,x1,y1 in points")
+    for i in pages:
+        page = doc[i]
+        r = page.rect
+        if a.trim:
+            # The union of every drawn thing on the page, padded, which is what
+            # "remove the scanner's white border" means in practice.
+            ink = None
+            for blk in page.get_text("blocks"):
+                box = pymupdf.Rect(blk[:4])
+                ink = box if ink is None else (ink | box)
+            for d in page.get_drawings():
+                ink = d["rect"] if ink is None else (ink | d["rect"])
+            for img in page.get_images():
+                try:
+                    for rect in page.get_image_rects(img[0]):
+                        ink = rect if ink is None else (ink | rect)
+                except Exception:
+                    pass   # an image MuPDF cannot place does not bound the ink
+            if ink is None or ink.is_empty:
+                warn(f"page {i + 1}: nothing to trim to, left alone")
+                continue
+            pad = a.pad if a.pad is not None else 6
+            new = pymupdf.Rect(max(r.x0, ink.x0 - pad), max(r.y0, ink.y0 - pad),
+                               min(r.x1, ink.x1 + pad), min(r.y1, ink.y1 + pad))
+        elif a.box:
+            new = pymupdf.Rect(*nums)
+        else:
+            m = a.margin or 0
+            t = a.top if a.top is not None else m
+            b = a.bottom if a.bottom is not None else m
+            l = a.left if a.left is not None else m
+            rt = a.right if a.right is not None else m
+            new = pymupdf.Rect(r.x0 + l, r.y0 + t, r.x1 - rt, r.y1 - b)
+        if new.is_empty or new.width <= 1 or new.height <= 1:
+            raise Fail(f"page {i + 1}: that crop leaves nothing")
+        page.set_cropbox(new)
+    dest = out_path(src, "cropped", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace), src)
+
+
+def op_resize(a) -> None:
+    """Scale every page onto a standard paper size, centred, aspect kept.
+
+    New pages are created and the old ones drawn into them rather than the
+    MediaBox being rewritten, because changing the box alone moves the paper
+    and leaves the content where it was.
+    """
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    name = (a.size or "a4").strip()
+    key = next((k for k in PAPERS if k.lower() == name.lower()), None)
+    if key:
+        w, h = PAPERS[key]
+    else:
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)", name.lower())
+        if not m:
+            raise Fail(f"unknown paper size {name!r}; try one of "
+                       f"{', '.join(sorted(PAPERS))} or 595x842")
+        w, h = float(m.group(1)), float(m.group(2))
+    out = pymupdf.open()
+    for page in doc:
+        landscape = page.rect.width > page.rect.height
+        pw, ph = (h, w) if (landscape and a.keep_orientation) else (w, h)
+        new = out.new_page(width=pw, height=ph)
+        scale = min(pw / page.rect.width, ph / page.rect.height)
+        tw, th = page.rect.width * scale, page.rect.height * scale
+        new.show_pdf_page(
+            pymupdf.Rect((pw - tw) / 2, (ph - th) / 2, (pw + tw) / 2, (ph + th) / 2),
+            doc, page.number,
+        )
+    doc.close()
+    dest = out_path(src, key.lower() if key else "resized",
+                    explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(out, dest, src, a.inplace), src, f"{key or name}")
+
+
+def op_nup(a) -> None:
+    """Several pages per sheet. pdfjam when it is installed, because its
+    imposition handles mixed page sizes and margins properly; a PyMuPDF
+    fallback otherwise so the operation is not simply unavailable."""
+    src = Path(a.file)
+    dest = out_path(src, f"{a.n}up", explicit=a.out, force=a.force)
+    n = int(a.n)
+    cols, rows = nup_grid(n, a.cols, a.rows)
+    if have("pdfjam") and not a.password:
+        args = ["pdfjam", "--nup", f"{cols}x{rows}", "--quiet",
+                "--outfile", str(dest), str(src)]
+        if a.landscape:
+            args[4:4] = ["--landscape"]
+        if a.frame:
+            args[4:4] = ["--frame", "true"]
+        if a.paper:
+            args[4:4] = ["--paper", a.paper]
+        run(args)
+        return done(dest, src, f"{cols}x{rows} per sheet (pdfjam)")
+    doc = open_pdf(src, a.password)
+    out = pymupdf.open()
+    base = doc[0].rect
+    sw, sh = (base.height, base.width) if a.landscape else (base.width, base.height)
+    for start in range(0, doc.page_count, n):
+        sheet = out.new_page(width=sw, height=sh)
+        cw, ch = sw / cols, sh / rows
+        for slot in range(n):
+            if start + slot >= doc.page_count:
+                break
+            p = doc[start + slot]
+            cx, cy = (slot % cols) * cw, (slot // cols) * ch
+            scale = min(cw / p.rect.width, ch / p.rect.height) * 0.97
+            tw, th = p.rect.width * scale, p.rect.height * scale
+            box = pymupdf.Rect(cx + (cw - tw) / 2, cy + (ch - th) / 2,
+                               cx + (cw + tw) / 2, cy + (ch + th) / 2)
+            sheet.show_pdf_page(box, doc, p.number)
+            if a.frame:
+                sheet.draw_rect(box, color=(0.6, 0.6, 0.6), width=0.5)
+    doc.close()
+    done(save_doc(out, dest, src, False), src, f"{cols}x{rows} per sheet")
+
+
+def nup_grid(n: int, cols: int | None, rows: int | None) -> tuple:
+    if cols and rows:
+        return cols, rows
+    if cols:
+        return cols, -(-n // cols)
+    if rows:
+        return -(-n // rows), rows
+    known = {1: (1, 1), 2: (2, 1), 3: (3, 1), 4: (2, 2), 6: (3, 2),
+             8: (4, 2), 9: (3, 3), 12: (4, 3), 16: (4, 4)}
+    if n in known:
+        return known[n]
+    c = int(n ** 0.5) or 1
+    while n % c:
+        c -= 1
+    return max(c, 1), -(-n // max(c, 1))
+
+
+def op_booklet(a) -> None:
+    """Saddle-stitch imposition: print double-sided, fold once, staple.
+
+    Blank pages are added to reach a multiple of four, because a booklet whose
+    page count is not divisible by four cannot be folded.
+    """
+    src = Path(a.file)
+    dest = out_path(src, "booklet", explicit=a.out, force=a.force)
+    if have("pdfjam") and not a.password:
+        run(["pdfjam", "--booklet", "true", "--landscape", "--suffix", "booklet",
+             "--signature", str(a.signature or 4), "--quiet",
+             "--outfile", str(dest), str(src)])
+        return done(dest, src, "fold once, staple the spine")
+    doc = open_pdf(src, a.password)
+    pad = (-doc.page_count) % 4
+    order: list = []
+    n = doc.page_count + pad
+    for i in range(n // 2):
+        order.append(n - 1 - i if i % 2 == 0 else i)
+        order.append(i if i % 2 == 0 else n - 1 - i)
+    out = pymupdf.open()
+    base = doc[0].rect
+    for pair in range(0, len(order), 2):
+        sheet = out.new_page(width=base.height, height=base.width)
+        for slot, idx in enumerate(order[pair:pair + 2]):
+            if idx >= doc.page_count:
+                continue
+            half = pymupdf.Rect(slot * base.height / 2, 0,
+                                (slot + 1) * base.height / 2, base.width)
+            sheet.show_pdf_page(half, doc, idx)
+    doc.close()
+    done(save_doc(out, dest, src, False), src, "fold once, staple the spine")
+
+
+def op_poster(a) -> None:
+    """The opposite of n-up: cut each page into a grid of smaller pages, for
+    printing something larger than your printer's paper."""
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    cols, rows = a.cols or 2, a.rows or 2
+    overlap = a.overlap or 0
+    out = pymupdf.open()
+    for page in doc:
+        r = page.rect
+        tw, th = r.width / cols, r.height / rows
+        for ry in range(rows):
+            for cx in range(cols):
+                clip = pymupdf.Rect(
+                    max(r.x0, r.x0 + cx * tw - overlap),
+                    max(r.y0, r.y0 + ry * th - overlap),
+                    min(r.x1, r.x0 + (cx + 1) * tw + overlap),
+                    min(r.y1, r.y0 + (ry + 1) * th + overlap),
+                )
+                tile = out.new_page(width=clip.width, height=clip.height)
+                tile.show_pdf_page(tile.rect, doc, page.number, clip=clip)
+    doc.close()
+    dest = out_path(src, "poster", explicit=a.out, force=a.force)
+    done(save_doc(out, dest, src, False), src, f"{cols}x{rows} tiles per page")
+
+
+# ===========================================================================
+# CONTENT
+# ===========================================================================
+
+def parse_colour(s: str) -> tuple:
+    """"#ff0000" | "red" | "0.2,0.2,0.2" -> an (r,g,b) triple of 0..1 floats."""
+    named = {
+        "black": (0, 0, 0), "white": (1, 1, 1), "red": (0.85, 0.1, 0.1),
+        "green": (0.1, 0.65, 0.2), "blue": (0.15, 0.35, 0.85),
+        "grey": (0.5, 0.5, 0.5), "gray": (0.5, 0.5, 0.5),
+        "yellow": (0.95, 0.8, 0.1), "orange": (0.95, 0.5, 0.1),
+    }
+    s = (s or "").strip().lower()
+    if s in named:
+        return named[s]
+    if s.startswith("#"):
+        h = s[1:]
+        if len(h) == 3:
+            h = "".join(c * 2 for c in h)
+        if len(h) != 6:
+            raise Fail(f"bad colour {s!r}")
+        return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    parts = [p for p in re.split(r"[,\s]+", s) if p]
+    if len(parts) == 3:
+        return tuple(min(max(float(p), 0.0), 1.0) for p in parts)
+    raise Fail(f"bad colour {s!r}; try #rrggbb, a name, or r,g,b")
+
+
+def op_watermark(a) -> None:
+    """Draw text or an image across pages, diagonally by default.
+
+    This is a visible mark, not security: it is drawn on top and a determined
+    reader can take it off again. It is also drawn as real page content rather
+    than as an annotation, so it survives flattening and printing, which a
+    watermark added as a stamp annotation does not.
+    """
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    pages = parse_range(a.pages, doc.page_count)
+    colour = parse_colour(a.color or "#808080")
+    opacity = a.opacity if a.opacity is not None else 0.18
+    if a.image:
+        img = Path(a.image).expanduser()
+        if not img.exists():
+            raise Fail(f"no such image: {img}")
+    elif not a.text:
+        raise Fail("watermark needs --text or --image")
+    for i in pages:
+        page = doc[i]
+        r = page.rect
+        if a.image:
+            w = r.width * (a.scale or 0.6)
+            h = w  # squared off; show_pdf_page/insert_image keeps the aspect itself
+            box = pymupdf.Rect((r.width - w) / 2, (r.height - h) / 2,
+                               (r.width + w) / 2, (r.height + h) / 2)
+            page.insert_image(box, filename=str(img), overlay=not a.under,
+                              keep_proportion=True, rotate=int(a.angle or 0) % 360
+                              if int(a.angle or 0) % 90 == 0 else 0)
+            continue
+        # Size the text to the page so one setting works on A4 and A0 alike.
+        size = a.size or max(12.0, r.width / max(len(a.text), 1) * 1.6)
+        # A Shape rather than insert_textbox: insert_textbox can only rotate by
+        # multiples of 90, and the default watermark angle is 45.
+        shape = page.new_shape()
+        angle = a.angle if a.angle is not None else 45
+        tw = pymupdf.get_text_length(a.text, fontname=a.font or "hebo", fontsize=size)
+        while tw > (r.width ** 2 + r.height ** 2) ** 0.5 * 0.95 and size > 6:
+            size *= 0.9
+            tw = pymupdf.get_text_length(a.text, fontname=a.font or "hebo", fontsize=size)
+        shape.insert_text(
+            pymupdf.Point(r.width / 2 - tw / 2, r.height / 2 + size / 3),
+            a.text, fontname=a.font or "hebo", fontsize=size, color=colour,
+            fill_opacity=opacity, stroke_opacity=opacity,
+            morph=(pymupdf.Point(r.width / 2, r.height / 2),
+                   pymupdf.Matrix(angle)),
+        )
+        shape.commit(overlay=not a.under)
+    dest = out_path(src, "watermarked", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace), src, f"{len(pages)} pages")
+
+
+# Where a stamp goes. Values are (x fraction, y fraction, alignment).
+POSITIONS = {
+    "top-left": (0.0, 0.0, 0), "top-center": (0.5, 0.0, 1), "top-right": (1.0, 0.0, 2),
+    "bottom-left": (0.0, 1.0, 0), "bottom-center": (0.5, 1.0, 1),
+    "bottom-right": (1.0, 1.0, 2), "center": (0.5, 0.5, 1),
+}
+
+
+def op_stamp(a) -> None:
+    """Header, footer or corner text. {page}, {pages}, {file}, {date} expand,
+    which is what makes this double as page numbering."""
+    import datetime
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    pages = parse_range(a.pages, doc.page_count)
+    pos = (a.position or "bottom-center").lower()
+    if pos not in POSITIONS:
+        raise Fail(f"unknown position {pos!r}; one of {', '.join(POSITIONS)}")
+    fx, fy, align = POSITIONS[pos]
+    colour = parse_colour(a.color or "#000000")
+    size = a.size or 9.0
+    margin = a.margin if a.margin is not None else 24.0
+    start = a.start or 1
+    today = datetime.date.today().isoformat()
+    for n, i in enumerate(pages):
+        page = doc[i]
+        r = page.rect
+        text = (a.text or "{page}").format(
+            page=n + start, pages=len(pages), total=doc.page_count,
+            file=src.stem, date=today, roman=_roman(n + start),
+        )
+        tw = pymupdf.get_text_length(text, fontname=a.font or "helv", fontsize=size)
+        x = r.x0 + margin + fx * (r.width - 2 * margin) - (tw * fx)
+        y = r.y0 + margin + fy * (r.height - 2 * margin) + (size / 3 if fy < 1 else 0)
+        page.insert_text(pymupdf.Point(x, y), text, fontname=a.font or "helv",
+                         fontsize=size, color=colour, overlay=True)
+    dest = out_path(src, "stamped", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace), src, f"{len(pages)} pages")
+
+
+def _roman(n: int) -> str:
+    table = [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"),
+             (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"),
+             (5, "v"), (4, "iv"), (1, "i")]
+    out = []
+    for value, sym in table:
+        while n >= value:
+            out.append(sym)
+            n -= value
+    return "".join(out)
+
+
+def op_number(a) -> None:
+    """Page numbers. A thin wrapper over stamp with a sensible default format,
+    because `pdfx stamp --text '{page} / {pages}'` is the thing people actually
+    want and should not have to be remembered."""
+    a.text = a.text or "{page} / {pages}"
+    a.position = a.position or "bottom-center"
+    op_stamp(a)
+
+
+def op_overlay(a) -> None:
+    """Draw another PDF over (or under) this one, page for page.
+
+    Used for letterheads, signature pages and pre-printed forms. If the stamp
+    PDF has fewer pages than the target, its last page repeats, because a
+    one-page letterhead applied to a twenty-page report is the normal case.
+    """
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    other = open_pdf(Path(a.other), a.password)
+    pages = parse_range(a.pages, doc.page_count)
+    for n, i in enumerate(pages):
+        page = doc[i]
+        srcno = 0 if a.first_only else min(n, other.page_count - 1)
+        page.show_pdf_page(page.rect, other, srcno, overlay=not a.under)
+    other.close()
+    dest = out_path(src, "overlaid", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace), src, f"{len(pages)} pages")
+
+
+def op_redact(a) -> None:
+    """Remove content for real: the text is deleted from the page's content
+    stream, not covered over.
+
+    This is the operation to use when something must not be recoverable.
+    `pdfx crop` and `pdfx watermark` only change what is drawn, and the hidden
+    bytes stay in the file. Redaction rewrites the page, so it is irreversible
+    and the output is deliberately a new file unless you ask for --inplace.
+
+    Metadata, attachments and the text in annotations are not searched by the
+    pattern and can leak the same string back, so --sanitize is applied by
+    default and `pdfx meta --clear` is worth running too.
+    """
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    pages = parse_range(a.pages, doc.page_count)
+    fill = parse_colour(a.color or "black")
+    marked = 0
+    if a.box:
+        nums = [float(x) for x in re.split(r"[,\s]+", a.box.strip()) if x]
+        if len(nums) != 4:
+            raise Fail("--box wants four numbers: x0,y0,x1,y1 in points")
+        for i in pages:
+            doc[i].add_redact_annot(pymupdf.Rect(*nums), fill=fill)
+            marked += 1
+    else:
+        if not (a.pattern or a.text):
+            raise Fail("redact needs --text, --pattern or --box")
+        for i in pages:
+            page = doc[i]
+            targets = []
+            if a.text:
+                targets = page.search_for(a.text, quads=False)
+            else:
+                rx = re.compile(a.pattern, 0 if a.case else re.IGNORECASE)
+                # search_for cannot take a regex, so every match in the page's
+                # text is located by its literal value afterwards.
+                for m in {m.group(0) for m in rx.finditer(page.get_text())}:
+                    if m.strip():
+                        targets.extend(page.search_for(m, quads=False))
+            for rect in targets:
+                page.add_redact_annot(rect, fill=fill)
+                marked += 1
+            if targets:
+                page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE
+                                      if a.keep_images else pymupdf.PDF_REDACT_IMAGE_REMOVE)
+    if a.box:
+        images = (pymupdf.PDF_REDACT_IMAGE_NONE if a.keep_images
+                  else pymupdf.PDF_REDACT_IMAGE_REMOVE)
+        for i in pages:
+            doc[i].apply_redactions(images=images)
+    if not marked:
+        doc.close()
+        raise Fail("nothing matched, so nothing was redacted")
+    if not a.no_sanitize:
+        scrub(doc)
+    dest = out_path(src, "redacted", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace, garbage=4), src,
+         f"{marked} region(s) removed")
+
+
+def scrub(doc) -> None:
+    """Strip the places a document carries history: JavaScript, embedded files,
+    XML metadata, annotation authorship. Called by redact and by sanitize."""
+    try:
+        doc.scrub(attached_files=True, clean_pages=True, embedded_files=True,
+                  hidden_text=True, javascript=True, metadata=True,
+                  redactions=True, remove_links=False, reset_fields=False,
+                  reset_responses=True, thumbnails=True, xml_metadata=True)
+    except Exception as e:  # scrub() is version-sensitive; never lose the main job
+        warn(f"could not fully sanitize: {e}")
+
+
+def op_sanitize(a) -> None:
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    scrub(doc)
+    dest = out_path(src, "clean", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace, garbage=4), src,
+         "javascript, embedded files, xml metadata and hidden text removed")
+
+
+def op_flatten(a) -> None:
+    """Burn annotations and form values into the page so every viewer shows the
+    same thing and nothing can be edited back out.
+
+    Done by rendering each page through show_pdf_page with annotations kept,
+    which is the only way MuPDF will merge widget appearances into content.
+    """
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    out = pymupdf.open()
+    for page in doc:
+        new = out.new_page(width=page.rect.width, height=page.rect.height)
+        new.show_pdf_page(new.rect, doc, page.number)
+    doc.close()
+    dest = out_path(src, "flat", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(out, dest, src, a.inplace), src, "forms and annotations burned in")
+
+
+def op_fill(a) -> None:
+    """Set form field values. `name=value` pairs, or --json for a file of them.
+
+    `pdfx forms` prints exactly the syntax this takes, so reading the fields and
+    filling them are the same two commands every time.
+    """
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    values: dict = {}
+    if a.json:
+        data = json.loads(Path(a.json).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise Fail(f"{a.json} must hold a JSON object of field -> value")
+        values.update({str(k): v for k, v in data.items()})
+    for pair in a.set or []:
+        # Deliberately not split on whitespace: a form value is usually someone's
+        # name. Several fields means several --set flags, which is what the yazi
+        # plugin sends and what a shell quotes naturally.
+        k, eq, v = str(pair).partition("=")
+        if not eq:
+            raise Fail(f"expected name=value, got {pair!r}")
+        values[k] = v
+    if not values:
+        raise Fail("fill needs name=value pairs or --json")
+    seen, filled = set(), 0
+    for _, w in iter_widgets(doc):
+        seen.add(w.field_name)
+        if w.field_name not in values:
+            continue
+        v = values[w.field_name]
+        if w.field_type == pymupdf.PDF_WIDGET_TYPE_CHECKBOX:
+            w.field_value = str(v).strip().lower() in ("1", "true", "yes", "on", "x")
+        else:
+            w.field_value = str(v)
+        w.update()
+        filled += 1
+    unknown = [k for k in values if k not in seen]
+    if unknown:
+        warn("no such field: " + ", ".join(unknown) + "  (see `pdfx forms`)")
+    if not filled:
+        doc.close()
+        raise Fail("no field matched; `pdfx forms` lists the real names")
+    if a.flatten:
+        dest = out_path(src, "filled", explicit=a.out, force=a.force, inplace=a.inplace)
+        tmp = Path(tempfile.mkstemp(suffix=".pdf", dir=str(dest.parent))[1])
+        doc.save(str(tmp))
+        doc.close()
+        flat = pymupdf.open()
+        with pymupdf.open(str(tmp)) as mid:
+            for page in mid:
+                new = flat.new_page(width=page.rect.width, height=page.rect.height)
+                new.show_pdf_page(new.rect, mid, page.number)
+        tmp.unlink()
+        return done(save_doc(flat, dest, src, a.inplace), src,
+                    f"{filled} fields, flattened")
+    dest = out_path(src, "filled", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace), src, f"{filled} fields")
+
+
+def op_meta(a) -> None:
+    """Read, set or wipe the document information dictionary."""
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    if not (a.set or a.clear):
+        for k, v in (doc.metadata or {}).items():
+            if v:
+                print(f"{dim(k.rjust(14))}  {v}")
+        doc.close()
+        return
+    md = {} if a.clear else dict(doc.metadata or {})
+    alias = {"title": "title", "author": "author", "subject": "subject",
+             "keywords": "keywords", "creator": "creator", "producer": "producer"}
+    for pair in a.set or []:
+        k, _, v = str(pair).partition("=")
+        key = alias.get(k.strip().lower())
+        if not key:
+            raise Fail(f"unknown metadata key {k!r}; one of {', '.join(alias)}")
+        md[key] = v
+    doc.set_metadata(md)
+    dest = out_path(src, "meta", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace), src,
+         "metadata cleared" if a.clear else f"{len(a.set or [])} key(s) set")
+
+
+def op_attach(a) -> None:
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    for f in a.attachments:
+        p = Path(f).expanduser()
+        if not p.exists():
+            raise Fail(f"no such file: {p}")
+        doc.embfile_add(p.name, p.read_bytes(), filename=p.name,
+                        desc=f"attached by pdfx")
+    dest = out_path(src, "attached", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(doc, dest, src, a.inplace), src, f"{len(a.attachments)} attached")
+
+
+# ===========================================================================
+# SECURITY
+# ===========================================================================
+
+# Permission names on the command line -> the bits a PDF actually stores.
+PERM_BITS = {
+    "print": pymupdf.PDF_PERM_PRINT,
+    "copy": pymupdf.PDF_PERM_COPY,
+    "modify": pymupdf.PDF_PERM_MODIFY,
+    "annotate": pymupdf.PDF_PERM_ANNOTATE,
+    "forms": pymupdf.PDF_PERM_FORM,
+    "accessibility": pymupdf.PDF_PERM_ACCESSIBILITY,
+    "assemble": pymupdf.PDF_PERM_ASSEMBLE,
+    "print-hq": pymupdf.PDF_PERM_PRINT_HQ,
+}
+
+
+def op_encrypt(a) -> None:
+    """Password-protect a PDF with AES-256.
+
+    Two passwords, and the difference matters. The user password is needed to
+    open the file at all. The owner password only unlocks the permissions; with
+    no user password set, anyone can open the document and only the listed
+    permissions are advertised -- and "advertised" is the right word, because
+    the permission bits are honoured by well-behaved viewers and ignored by
+    everything else. Only the user password gives real confidentiality.
+    """
+    src = Path(a.file)
+    doc = open_pdf(src, a.password)
+    if not (a.user or a.owner):
+        raise Fail("encrypt needs --user and/or --owner "
+                   "(--user is the one that stops the file being opened)")
+    allowed = 0
+    names = [n.strip().lower() for n in (a.allow or "print,copy,accessibility").split(",") if n.strip()]
+    if names == ["all"]:
+        allowed = pymupdf.PDF_PERM_ACCESSIBILITY | pymupdf.PDF_PERM_PRINT | \
+            pymupdf.PDF_PERM_COPY | pymupdf.PDF_PERM_MODIFY | \
+            pymupdf.PDF_PERM_ANNOTATE | pymupdf.PDF_PERM_FORM | \
+            pymupdf.PDF_PERM_ASSEMBLE | pymupdf.PDF_PERM_PRINT_HQ
+    elif names == ["none"]:
+        allowed = 0
+    else:
+        for n in names:
+            if n not in PERM_BITS:
+                raise Fail(f"unknown permission {n!r}; one of "
+                           f"{', '.join(PERM_BITS)}, or `all` / `none`")
+            allowed |= PERM_BITS[n]
+    dest = out_path(src, "encrypted", explicit=a.out, force=a.force, inplace=a.inplace)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    overwriting = dest.resolve() == src.resolve() or a.inplace
+    target = Path(tempfile.mkstemp(dir=str(dest.parent), suffix=".pdfx.pdf")[1]) \
+        if overwriting else dest
+    doc.save(str(target), encryption=pymupdf.PDF_ENCRYPT_AES_256,
+             owner_pw=a.owner or a.user, user_pw=a.user or "",
+             permissions=allowed, garbage=3, deflate=True)
+    doc.close()
+    if overwriting:
+        os.replace(target, dest)
+    done(dest, src, f"AES-256, allowed: {', '.join(names)}")
+
+
+def op_decrypt(a) -> None:
+    """Strip the password. You need the password to do this, which is the point:
+    pdfx cannot and will not attempt to crack one."""
+    src = Path(a.file)
+    if not src.exists():
+        raise Fail(f"no such file: {src}")
+    doc = pymupdf.open(str(src))
+    if not doc.needs_pass and not doc.is_encrypted:
+        doc.close()
+        raise Fail(f"{src.name} is not encrypted")
+    if doc.needs_pass:
+        pw = a.password
+        if pw is None:
+            raise Fail("decrypt needs --password (pdfx does not guess passwords)")
+        if not doc.authenticate(pw):
+            raise Fail("wrong password")
+    out = pymupdf.open()
+    out.insert_pdf(doc)
+    out.set_metadata(doc.metadata or {})
+    out.set_toc(doc.get_toc())
+    doc.close()
+    dest = out_path(src, "decrypted", explicit=a.out, force=a.force, inplace=a.inplace)
+    done(save_doc(out, dest, src, a.inplace), src, "password removed")
+
+
+# ===========================================================================
+# OPTIMIZE
+# ===========================================================================
+
+# Ghostscript's presets, with the resolution each one downsamples images to.
+GS_LEVELS = {
+    "screen": "72 dpi images, smallest, on-screen only",
+    "ebook": "150 dpi images, good for reading and email",
+    "printer": "300 dpi images, safe for an office printer",
+    "prepress": "300 dpi, colour preserved, for a print shop",
+    "default": "ghostscript's own balance",
+}
+
+
+def op_compress(a) -> None:
+    """Shrink a PDF. Ghostscript when installed, since its image downsampling
+    is what actually saves the bytes; otherwise PyMuPDF's object-level garbage
+    collection, which helps a lot with bloated generators and not at all with
+    a file that is mostly photographs."""
+    src = Path(a.file)
+    dest = out_path(src, "small", explicit=a.out, force=a.force, inplace=a.inplace)
+    level = (a.level or "ebook").lower()
+    if level not in GS_LEVELS:
+        raise Fail(f"unknown level {level!r}; one of {', '.join(GS_LEVELS)}")
+    if have("gs") and not a.password:
+        overwriting = a.inplace or dest.resolve() == src.resolve()
+        target = Path(tempfile.mkstemp(dir=str(dest.parent), suffix=".pdfx.pdf")[1]) \
+            if overwriting else dest
+        cmd = ["gs", "-sDEVICE=pdfwrite", "-dCompatibilityLevel=1.7",
+               f"-dPDFSETTINGS=/{level}", "-dNOPAUSE", "-dQUIET", "-dBATCH",
+               "-dDetectDuplicateImages=true", "-dCompressFonts=true",
+               "-dSubsetFonts=true", f"-sOutputFile={target}", str(src)]
+        if a.dpi:
+            cmd[4:4] = ["-dDownsampleColorImages=true", "-dDownsampleGrayImages=true",
+                        "-dDownsampleMonoImages=true",
+                        f"-dColorImageResolution={a.dpi}",
+                        f"-dGrayImageResolution={a.dpi}",
+                        f"-dMonoImageResolution={a.dpi}"]
+        run(cmd)
+        if target.stat().st_size >= src.stat().st_size and not a.force_bigger:
+            # Ghostscript happily produces a larger file out of an already
+            # optimised PDF. Keeping the original is the honest outcome.
+            target.unlink()
+            raise Fail(f"compression made it bigger "
+                       f"({human(src.stat().st_size)} -> would be larger); "
+                       f"original left alone. Try --level screen or --dpi 96.")
+        if overwriting:
+            os.replace(target, dest)
+        return done(dest, src, f"level {level} (ghostscript)")
+    doc = open_pdf(src, a.password)
+    done(save_doc(doc, dest, src, a.inplace, garbage=4), src,
+         "object cleanup only -- install ghostscript to downsample images")
+
+
+def op_grayscale(a) -> None:
+    src = Path(a.file)
+    need("gs", "grayscale conversion")
+    dest = out_path(src, "gray", explicit=a.out, force=a.force, inplace=a.inplace)
+    overwriting = a.inplace or dest.resolve() == src.resolve()
+    target = Path(tempfile.mkstemp(dir=str(dest.parent), suffix=".pdfx.pdf")[1]) \
+        if overwriting else dest
+    run(["gs", "-sDEVICE=pdfwrite", "-sColorConversionStrategy=Gray",
+         "-dProcessColorModel=/DeviceGray", "-dCompatibilityLevel=1.7",
+         "-dNOPAUSE", "-dQUIET", "-dBATCH", f"-sOutputFile={target}", str(src)])
+    if overwriting:
+        os.replace(target, dest)
+    done(dest, src, "grayscale")
+
+
+def op_repair(a) -> None:
+    """Rebuild a damaged or non-conforming PDF.
+
+    mutool clean rewrites the file structure from what it can parse, which
+    recovers most truncated or badly-generated files. Ghostscript is tried
+    second because it re-interprets the page content instead, which fixes a
+    different class of damage at the cost of re-encoding everything.
+    """
+    src = Path(a.file)
+    dest = out_path(src, "repaired", explicit=a.out, force=a.force)
+    errors = []
+    for attempt, cmd in (
+        ("mutool", lambda t: ["mutool", "clean", "-gggg", "-d", str(src), str(t)]),
+        ("gs", lambda t: ["gs", "-o", str(t), "-sDEVICE=pdfwrite",
+                          "-dPDFSTOPONERROR=false", "-dQUIET", str(src)]),
+    ):
+        if not have(attempt):
+            errors.append(f"{attempt}: not installed")
+            continue
+        tmp = Path(tempfile.mkstemp(dir=str(dest.parent), suffix=".pdfx.pdf")[1])
+        try:
+            run(cmd(tmp))
+            with pymupdf.open(str(tmp)) as check:
+                if check.page_count == 0:
+                    raise Fail("produced a 0-page file")
+            os.replace(tmp, dest)
+            return done(dest, src, f"rebuilt with {attempt}")
+        except Fail as e:
+            errors.append(f"{attempt}: {e}")
+            tmp.unlink(missing_ok=True)
+    raise Fail("could not repair it:\n  " + "\n  ".join(errors))
+
+
+def op_linearize(a) -> None:
+    """Rewrite for byte-serving, so a browser can show page 1 before the whole
+    file has downloaded. Also known as "fast web view"."""
+    src = Path(a.file)
+    need("gs", "linearisation")
+    dest = out_path(src, "web", explicit=a.out, force=a.force, inplace=a.inplace)
+    overwriting = a.inplace or dest.resolve() == src.resolve()
+    target = Path(tempfile.mkstemp(dir=str(dest.parent), suffix=".pdfx.pdf")[1]) \
+        if overwriting else dest
+    run(["gs", "-sDEVICE=pdfwrite", "-dFastWebView=true", "-dNOPAUSE", "-dQUIET",
+         "-dBATCH", f"-sOutputFile={target}", str(src)])
+    if overwriting:
+        os.replace(target, dest)
+    done(dest, src, "fast web view")
+
+
+def op_ocr(a) -> None:
+    """Add a searchable text layer to a scan, leaving the image untouched.
+
+    ocrmypdf is the only sane way to do this -- it handles deskewing, the
+    invisible text layer and PDF/A output. There is no fallback worth having:
+    rolling OCR by hand out of tesseract plus a renderer produces a file whose
+    text does not line up with the image, which is worse than no text layer.
+    """
+    src = Path(a.file)
+    if not have("ocrmypdf"):
+        raise Missing(
+            "ocrmypdf is not installed, and it is the only backend for this.\n"
+            "  install: sudo apt install ocrmypdf tesseract-ocr\n"
+            "  extra languages: apt-cache search tesseract-ocr-"
+        )
+    dest = out_path(src, "ocr", explicit=a.out, force=a.force, inplace=a.inplace)
+    cmd = ["ocrmypdf", "--quiet"]
+    if a.lang:
+        cmd += ["-l", a.lang]
+    if a.force_ocr:
+        cmd.append("--force-ocr")
+    else:
+        cmd.append("--skip-text")   # pages that already have text are left alone
+    if a.deskew:
+        cmd.append("--deskew")
+    if a.clean:
+        cmd.append("--clean")
+    if a.optimize is not None:
+        cmd += ["--optimize", str(a.optimize)]
+    cmd += [str(src), str(dest)]
+    run(cmd)
+    done(dest, src, f"text layer added ({a.lang or 'eng'})")
+
+
+# ===========================================================================
+# CONVERSION OUT -- pdf -> something else
+#
+# Each target names its backend and why that one. Nothing here reimplements a
+# converter; where ~/.local/bin/omniconvert already does the job well it is
+# called rather than duplicated.
+# ===========================================================================
+
+RASTER = {"png", "jpg", "jpeg", "webp", "tiff", "tif", "ppm", "pnm", "pgm", "bmp"}
+
+# target -> one line shown in `pdfx help` and in the yazi menu.
+TO_TARGETS = {
+    "png": "PNG per page, rendered",
+    "jpg": "JPEG per page, rendered",
+    "webp": "WebP per page, rendered",
+    "tiff": "TIFF per page, rendered",
+    "svg": "SVG per page, vector (pdftocairo)",
+    "ps": "PostScript (pdftocairo)",
+    "eps": "EPS, first page (pdftocairo)",
+    "txt": "plain text, layout preserved (pdftotext)",
+    "md": "Markdown (omniconvert, OCRs a scan)",
+    "html": "HTML (pdftohtml)",
+    "docx": "Word (pdf2docx, reflows the layout)",
+    "odt": "LibreOffice Writer (via docx)",
+    "pptx": "PowerPoint, one slide per page (LibreOffice Draw)",
+    "odp": "LibreOffice Impress (LibreOffice Draw)",
+    "epub": "EPUB (mutool)",
+    "csv": "CSV, best effort on ruled tables",
+}
+
+
+def op_to(a) -> None:
+    src = Path(a.file)
+    target = str(a.target).lower().lstrip(".")
+    if target not in TO_TARGETS:
+        raise Fail(f"cannot turn a PDF into .{target}.\n  available: "
+                   + ", ".join(sorted(TO_TARGETS)))
+    if src.suffix.lower() != ".pdf":
+        raise Fail(f"{src.name} is not a PDF -- `pdfx from` goes the other way")
+    fn = globals()[f"_to_{target}"] if f"_to_{target}" in globals() else None
+    if target in RASTER:
+        return _to_raster(a, src, target)
+    return fn(a, src)
+
+
+def _to_raster(a, src: Path, target: str) -> None:
+    """Render pages to images with PyMuPDF.
+
+    The in-process renderer is used rather than pdftoppm because it takes a DPI
+    and an alpha channel directly and needs no temp files; pdftoppm's only real
+    advantage is speed on very large documents.
+    """
+    doc = open_pdf(src, a.password)
+    pages = parse_range(a.pages, doc.page_count)
+    dpi = a.dpi or 150
+    ext = "jpg" if target in ("jpg", "jpeg") else target
+    multi = len(pages) > 1
+    if a.out and multi:
+        dest_dir = Path(a.out).expanduser()
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        namer = lambda i: dest_dir / f"{src.stem}-{i + 1:03d}.{ext}"
+    elif a.out:
+        namer = lambda i: Path(a.out).expanduser()
+    elif multi:
+        dest_dir = src.with_name(f"{src.stem}.{ext}")
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        namer = lambda i: dest_dir / f"{src.stem}-{i + 1:03d}.{ext}"
+    else:
+        namer = lambda i: src.with_suffix(f".{ext}")
+    written = []
+    for i in pages:
+        pix = doc[i].get_pixmap(dpi=dpi, alpha=a.alpha and ext == "png")
+        p = namer(i)
+        if p.exists() and not a.force:
+            raise Fail(f"{p} exists; pass --force")
+        if ext in ("png", "ppm", "pnm", "pgm"):
+            pix.save(str(p))
+        else:
+            # PyMuPDF writes PNG/PPM natively; everything else goes through PIL,
+            # which is already installed as a PyMuPDF dependency.
+            from PIL import Image
+            img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+            img.save(str(p), quality=a.quality or 90)
+        written.append(p)
+    doc.close()
+    if len(written) == 1:
+        done(written[0], note=f"{dpi} dpi")
+    else:
+        say(f"{green('wrote')} {len(written)} {ext.upper()} files to "
+            f"{written[0].parent}  {dim(f'{dpi} dpi')}")
+
+
+def _to_svg(a, src: Path) -> None:
+    doc = open_pdf(src, a.password)
+    pages = parse_range(a.pages, doc.page_count)
+    doc.close()
+    if have("pdftocairo"):
+        if len(pages) == 1:
+            dest = Path(a.out) if a.out else src.with_suffix(".svg")
+            run(["pdftocairo", "-svg", "-f", str(pages[0] + 1), "-l",
+                 str(pages[0] + 1), str(src), str(dest)])
+            return done(dest)
+        dest_dir = Path(a.out).expanduser() if a.out else src.with_name(f"{src.stem}.svg")
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for i in pages:
+            run(["pdftocairo", "-svg", "-f", str(i + 1), "-l", str(i + 1),
+                 str(src), str(dest_dir / f"{src.stem}-{i + 1:03d}.svg")])
+        return say(f"{green('wrote')} {len(pages)} SVG files to {dest_dir}")
+    # MuPDF's own SVG output is the fallback; it inlines fonts as paths, so the
+    # result is bigger and no longer selectable, hence second place.
+    need("mutool", "SVG output without poppler")
+    dest_dir = Path(a.out).expanduser() if a.out else src.with_name(f"{src.stem}.svg")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    run(["mutool", "convert", "-o", str(dest_dir / f"{src.stem}-%03d.svg"), str(src)])
+    say(f"{green('wrote')} SVG files to {dest_dir}")
+
+
+def _to_ps(a, src: Path) -> None:
+    need("pdftocairo", "PostScript output")
+    dest = Path(a.out) if a.out else src.with_suffix(".ps")
+    run(["pdftocairo", "-ps", str(src), str(dest)])
+    done(dest, src)
+
+
+def _to_eps(a, src: Path) -> None:
+    need("pdftocairo", "EPS output")
+    dest = Path(a.out) if a.out else src.with_suffix(".eps")
+    page = (parse_range(a.pages, 10 ** 6)[0] + 1) if a.pages else 1
+    run(["pdftocairo", "-eps", "-f", str(page), "-l", str(page), str(src), str(dest)])
+    done(dest, src, "EPS holds one page only")
+
+
+def _to_txt(a, src: Path) -> None:
+    dest = Path(a.out) if a.out else src.with_suffix(".txt")
+    ns = argparse.Namespace(**{**vars(a), "out": str(dest),
+                               "mode": a.mode or "layout"})
+    op_text(ns)
+
+
+def _to_md(a, src: Path) -> None:
+    """Handed to omniconvert, which already decides between the text layer and
+    OCR based on how much text the PDF has. Reimplementing that choice here
+    would be two places to fix when it is wrong."""
+    need("omniconvert", "pdf -> markdown")
+    run(["omniconvert", "md", str(src)], quiet=False)
+    dest = src.with_suffix(".md")
+    if dest.exists():
+        done(dest, src)
+
+
+def _to_html(a, src: Path) -> None:
+    need("pdftohtml", "HTML output")
+    dest = Path(a.out).expanduser() if a.out else src.with_suffix(".html")
+    # -s puts everything in one file, -noframes drops the 1990s frameset,
+    # -zoom 1.5 keeps the text from being rendered at thumbnail size.
+    run(["pdftohtml", "-s", "-noframes", "-zoom", "1.5", "-q",
+         *(["-c"] if a.complex else []), str(src), str(dest)])
+    done(dest, src)
+
+
+def _to_docx(a, src: Path) -> None:
+    """pdf2docx, which reconstructs paragraphs and tables rather than dropping
+    a page image into a document. The result always needs a human pass: a PDF
+    has no paragraphs to recover, only text at coordinates."""
+    import logging
+    try:
+        from pdf2docx import Converter
+    except ImportError:
+        raise Missing("pdf2docx is not installed.\n  install: pip install --user pdf2docx")
+    # pdf2docx calls logging.basicConfig() at import, so its per-page INFO lines
+    # land on the ROOT logger's stderr handler. Raising the root level is the
+    # only thing that quiets it; redirecting sys.stderr does not, because the
+    # handler captured the old stream object when it was installed.
+    # PDFX_DEBUG lets the progress through when a conversion needs watching.
+    if not os.environ.get("PDFX_DEBUG"):
+        logging.getLogger().setLevel(logging.WARNING)
+    dest = Path(a.out).expanduser() if a.out else src.with_suffix(".docx")
+    if dest.exists() and not a.force:
+        raise Fail(f"{dest} exists; pass --force")
+    pages = parse_range(a.pages, open_pdf(src, a.password).page_count) if a.pages else None
+    cv = Converter(str(src))
+    try:
+        cv.convert(str(dest), pages=pages)
+    finally:
+        cv.close()
+    if not getattr(a, "_intermediate", False):
+        done(dest, src, "check the layout -- a PDF has no paragraphs to recover")
+
+
+def _to_odt(a, src: Path) -> None:
+    """pdf -> docx -> odt. LibreOffice cannot import a PDF into Writer at all,
+    so the docx step is not a detour, it is the only route."""
+    mid = src.with_suffix(".docx")
+    existed = mid.exists()
+    _to_docx(argparse.Namespace(**{**vars(a), "out": str(mid), "force": True,
+                                   "_intermediate": True}), src)
+    dest = Path(a.out).expanduser() if a.out else src.with_suffix(".odt")
+    try:
+        produced = _soffice_convert(mid, "odt", dest.parent)
+    finally:
+        if not existed:
+            mid.unlink(missing_ok=True)
+    if produced.resolve() != dest.resolve():
+        produced.replace(dest)
+    done(dest, src)
+
+
+def _to_slides(a, src: Path, target: str, note: str) -> None:
+    """pdf -> pptx / odp, through LibreOffice Draw's PDF import.
+
+    Each page becomes one slide of vector shapes, not an editable outline: a
+    PDF has no notion of a title or a bullet list to recover. It is the right
+    answer when you need to drop a page into a deck, and the wrong one when you
+    wanted to edit the text.
+    """
+    dest = Path(a.out).expanduser() if a.out else src.with_suffix("." + target)
+    if dest.exists() and not a.force and dest.resolve() != src.resolve():
+        raise Fail(f"{dest} exists; pass --force")
+    produced = _soffice_convert(src, target, dest.parent,
+                                infilter="draw_pdf_import")
+    if produced.resolve() != dest.resolve():
+        produced.replace(dest)
+    done(dest, src, note)
+
+
+def _to_pptx(a, src: Path) -> None:
+    _to_slides(a, src, "pptx", "one slide per page, as vector art")
+
+
+def _to_odp(a, src: Path) -> None:
+    _to_slides(a, src, "odp", "one slide per page, as vector art")
+
+
+def _to_epub(a, src: Path) -> None:
+    """pdf -> html -> epub.
+
+    MuPDF reads EPUB but does not write it, and pandoc cannot read a PDF, so
+    neither tool can do this alone. HTML is the format both of them agree on:
+    poppler reconstructs the text and images into one HTML file, and pandoc
+    packages that as EPUB. A scanned PDF has no text to reconstruct and comes
+    out an empty book, which is a property of the input, not of this route.
+    """
+    need("pandoc", "EPUB output")
+    html_tool = "pdftohtml" if have("pdftohtml") else "mutool"
+    need(html_tool, "the HTML step of EPUB output")
+    dest = Path(a.out) if a.out else src.with_suffix(".epub")
+    if dest.exists() and not a.force:
+        raise Fail(f"{dest} exists; pass --force")
+    with tempfile.TemporaryDirectory(prefix="pdfx-epub-") as tmp:
+        mid = Path(tmp) / (src.stem + ".html")
+        if html_tool == "pdftohtml":
+            run(["pdftohtml", "-s", "-noframes", "-q", "-zoom", "1.5",
+                 str(src), str(mid)])
+        else:
+            run(["mutool", "convert", "-o", str(mid), str(src)])
+        if not mid.exists():
+            raise Fail(f"{html_tool} produced no HTML to package")
+        title = (open_pdf(src, a.password).metadata or {}).get("title") or src.stem
+        run(["pandoc", "-f", "html", "-t", "epub3", "--metadata",
+             f"title={title}", str(mid), "-o", str(dest)])
+    done(dest, src, "reflowed from the text layer; a scan produces an empty book")
+
+
+def _to_csv(a, src: Path) -> None:
+    """Tables out of a PDF, best effort and honest about it.
+
+    Proper table extraction needs camelot or PyMuPDF's find_tables; the latter
+    is used when this PyMuPDF has it, and otherwise the column positions in
+    `pdftotext -layout` output are split on runs of two or more spaces, which
+    works on ruled tables and falls apart on anything creative.
+    """
+    import csv as _csv
+    doc = open_pdf(src, a.password)
+    pages = parse_range(a.pages, doc.page_count)
+    rows: list = []
+    used_finder = False
+    if hasattr(doc[0], "find_tables"):
+        for i in pages:
+            for tbl in doc[i].find_tables().tables:
+                used_finder = True
+                for row in tbl.extract():
+                    rows.append([("" if c is None else str(c).strip()) for c in row])
+                rows.append([])
+    if not used_finder:
+        for i in pages:
+            for line in doc[i].get_text().splitlines():
+                cells = [c.strip() for c in re.split(r"\s{2,}", line.strip()) if c.strip()]
+                if len(cells) > 1:
+                    rows.append(cells)
+    doc.close()
+    if not rows:
+        raise Fail("found no table-shaped text (a scan has none; try `pdfx ocr` first)")
+    dest = Path(a.out) if a.out else src.with_suffix(".csv")
+    with dest.open("w", newline="", encoding="utf-8") as fh:
+        _csv.writer(fh).writerows(rows)
+    done(dest, src, f"{len(rows)} rows, "
+         + ("table finder" if used_finder else "column guess -- check it"))
+
+
+# LibreOffice needs the export filter named explicitly for the formats where
+# the extension alone is ambiguous; where it is not, the bare extension is
+# correct and naming a filter only risks getting it wrong.
+SOFFICE_FILTERS = {
+    "pptx": "Impress MS PowerPoint 2007 XML",
+    "odp": "impress8",
+    "odt": "writer8",
+    "docx": "MS Word 2007 XML",
+}
+
+
+def _soffice_convert(src: Path, target: str, outdir: Path,
+                     infilter: str | None = None) -> Path:
+    """One LibreOffice conversion. Returns the file it produced.
+
+    -env:UserInstallation points at a throwaway profile directory because
+    soffice refuses to run headless while a desktop LibreOffice window owns the
+    default profile, and silently doing nothing is its usual way of saying so.
+    A fresh profile per call also means two pdfx runs at once cannot collide
+    over one profile lock, which is how this first failed.
+
+    --infilter is a separate flag, not part of --convert-to: the colon suffix on
+    --convert-to names the EXPORT filter, so putting draw_pdf_import there asks
+    LibreOffice to write a PDF-import format and it writes nothing at all.
+    """
+    need("soffice", "LibreOffice conversion")
+    outdir = outdir.resolve()
+    outdir.mkdir(parents=True, exist_ok=True)
+    spec = target
+    if target in SOFFICE_FILTERS:
+        spec = f"{target}:{SOFFICE_FILTERS[target]}"
+    produced = outdir / (src.stem + "." + target)
+    before = produced.stat().st_mtime if produced.exists() else None
+    with tempfile.TemporaryDirectory(prefix="pdfx-soffice-") as profile:
+        cmd = ["soffice", f"-env:UserInstallation=file://{profile}",
+               "--headless", "--norestore"]
+        if infilter:
+            cmd += [f"--infilter={infilter}"]
+        cmd += ["--convert-to", spec, "--outdir", str(outdir), str(src)]
+        run(cmd)
+    if not produced.exists() or produced.stat().st_mtime == before:
+        raise Fail(f"LibreOffice wrote no {target} for {src.name} -- it reports "
+                   f"success even when it refuses a conversion, so this is "
+                   f"checked rather than trusted")
+    return produced
+
+
+# ===========================================================================
+# CONVERSION IN -- something else -> pdf
+# ===========================================================================
+
+IMAGE_IN = {"png", "jpg", "jpeg", "webp", "tiff", "tif", "bmp", "gif", "ppm",
+            "pnm", "pgm", "avif", "heic", "heif", "jxl", "psd", "ico", "tga"}
+OFFICE_IN = {"doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "csv", "tsv",
+             "ppt", "pptx", "odp", "fodt", "fods", "fodp", "dotx", "pps", "ppsx"}
+MARKUP_IN = {"md", "markdown", "rst", "org", "textile", "adoc", "asciidoc",
+             "tex", "latex", "ipynb", "epub", "docbook", "html", "htm", "xhtml"}
+PLAIN_IN = {"txt", "log", "text"}
+
+
+def op_from(a) -> None:
+    """Turn anything into a PDF, routing by what the input is.
+
+    Images are assembled in-process; office documents go through LibreOffice;
+    markup goes through pandoc; plain text and source code go through pandoc as
+    verbatim text. Several images with --merge become one PDF, which is the
+    whole reason anyone scans to a folder of JPEGs.
+    """
+    paths = [Path(p).expanduser() for p in a.files]
+    for p in paths:
+        if not p.exists():
+            raise Fail(f"no such file: {p}")
+    exts = {p.suffix.lower().lstrip(".") for p in paths}
+    if exts <= IMAGE_IN and exts:
+        return _from_images(a, paths)
+    if len(paths) > 1 and not a.merge:
+        for p in paths:
+            op_from(argparse.Namespace(**{**vars(a), "files": [str(p)]}))
+        return
+    if len(paths) > 1:
+        raise Fail("--merge only works when every input is an image; "
+                   "convert them separately and then `pdfx merge`")
+    src = paths[0]
+    ext = src.suffix.lower().lstrip(".")
+    if ext == "pdf":
+        raise Fail(f"{src.name} is already a PDF")
+    if ext in OFFICE_IN:
+        dest = Path(a.out).expanduser() if a.out else src.with_suffix(".pdf")
+        if dest.exists() and not a.force:
+            raise Fail(f"{dest} exists; pass --force")
+        produced = _soffice_convert(src, "pdf", dest.parent)
+        if produced.resolve() != dest.resolve():
+            produced.replace(dest)
+        return done(dest, src)
+    if ext in MARKUP_IN or ext in PLAIN_IN or True:
+        return _from_pandoc(a, src, verbatim=ext in PLAIN_IN or ext not in MARKUP_IN)
+
+
+def _from_images(a, paths: list) -> None:
+    """Images into PDF pages, one page per image at its own size.
+
+    The page is made the size of the image in points at --dpi, so a 300 dpi
+    scan comes out the physical size it was scanned at instead of being
+    stretched onto A4. --size overrides that when you want uniform paper.
+    """
+    dpi = a.dpi or 96
+    out = pymupdf.open()
+    paths = sorted(paths, key=lambda p: _natural_key(p.name)) if a.sort else paths
+    for p in paths:
+        try:
+            img = pymupdf.open(str(p))
+            rect = img[0].rect
+            pdfbytes = img.convert_to_pdf()
+            img.close()
+        except Exception as e:
+            raise Fail(f"cannot read {p.name}: {e}") from e
+        if a.size:
+            key = next((k for k in PAPERS if k.lower() == a.size.lower()), None)
+            if not key:
+                raise Fail(f"unknown paper size {a.size!r}")
+            pw, ph = PAPERS[key]
+            if rect.width > rect.height:
+                pw, ph = ph, pw
+            page = out.new_page(width=pw, height=ph)
+            scale = min(pw / rect.width, ph / rect.height)
+            tw, th = rect.width * scale, rect.height * scale
+            box = pymupdf.Rect((pw - tw) / 2, (ph - th) / 2, (pw + tw) / 2, (ph + th) / 2)
+        else:
+            pw, ph = rect.width * 72.0 / dpi, rect.height * 72.0 / dpi
+            page = out.new_page(width=pw, height=ph)
+            box = page.rect
+        with pymupdf.open("pdf", pdfbytes) as one:
+            page.show_pdf_page(box, one, 0)
+    if not out.page_count:
+        raise Fail("no images could be read")
+    if a.merge or len(paths) > 1:
+        dest = Path(a.out).expanduser() if a.out else \
+            paths[0].with_name(f"{paths[0].stem}.pdf" if len(paths) == 1
+                               else f"{paths[0].parent.name or 'images'}.pdf")
+    else:
+        dest = Path(a.out).expanduser() if a.out else paths[0].with_suffix(".pdf")
+    if dest.exists() and not a.force:
+        raise Fail(f"{dest} exists; pass --force")
+    done(save_doc(out, dest, dest, False), note=f"{len(paths)} image(s)")
+
+
+def _natural_key(s: str) -> list:
+    """Sort page2 before page10, which plain lexical order gets wrong and which
+    matters for every folder of scans ever produced."""
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+def _from_pandoc(a, src: Path, verbatim: bool = False) -> None:
+    """Markup and source code to PDF via pandoc and a LaTeX engine.
+
+    lualatex is preferred over pdflatex because it reads UTF-8 and the system's
+    own fonts, which matters the first time a document contains an em dash or a
+    Nerd Font glyph. Plain text and source files are wrapped as a verbatim code
+    block so pandoc does not reinterpret their punctuation as Markdown.
+    """
+    need("pandoc", "markup -> pdf")
+    engine = next((e for e in ("lualatex", "xelatex", "pdflatex") if have(e)), None)
+    if not engine:
+        raise Missing("no LaTeX engine found, and pandoc needs one for PDF output.\n"
+                      "  install: sudo apt install texlive-latex-recommended "
+                      "texlive-luatex")
+    dest = Path(a.out).expanduser() if a.out else src.with_suffix(".pdf")
+    if dest.exists() and not a.force:
+        raise Fail(f"{dest} exists; pass --force")
+    cmd = ["pandoc", "--pdf-engine", engine, "-V", "geometry:margin=2.5cm",
+           "-V", "colorlinks=true", "--toc" if a.toc else "--wrap=preserve"]
+    if verbatim:
+        lang = src.suffix.lstrip(".") or "text"
+        body = ("```" + lang + "\n"
+                + src.read_text(encoding="utf-8", errors="replace")
+                + "\n```\n")
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False,
+                                         encoding="utf-8") as fh:
+            fh.write(f"# {src.name}\n\n{body}")
+            tmp = fh.name
+        try:
+            run([*cmd, "-V", "fontsize=9pt", tmp, "-o", str(dest)])
+        finally:
+            os.unlink(tmp)
+    else:
+        run([*cmd, str(src), "-o", str(dest)])
+    done(dest, src, f"{engine}")
+
+
+# ===========================================================================
+# THE OPERATION TABLE
+#
+# One declaration per operation drives three things, so they cannot drift:
+#   * the argparse subcommand,
+#   * `pdfx help`,
+#   * `pdfx ops --json`, which is what ~/.config/yazi/plugins/pdfx.yazi reads to
+#     build its menu. The plugin knows nothing about PDFs; add an operation
+#     here with a `prompt` on its options and it appears in yazi with no Lua
+#     change at all.
+#
+# `prompt` is the question the yazi plugin asks for that option. An option with
+# no prompt is reachable only from the command line, which is where the rarely
+# needed knobs belong -- a menu that asks eleven questions is worse than one
+# that asks two.
+# ===========================================================================
+
+@dataclass
+class Opt:
+    flag: str
+    help: str
+    prompt: str | None = None
+    kind: str = "str"          # str | int | float | flag | list
+    default: object = None
+    choices: tuple = ()
+    metavar: str | None = None
+
+
+@dataclass
+class Op:
+    name: str
+    group: str
+    label: str
+    fn: object
+    args: str = "file"         # file | files | file+other | file+target | file+pattern
+    opts: list = field(default_factory=list)
+    writes: bool = False       # adds -o/--out, --force, --inplace
+    paged: bool = False        # adds --pages
+    key: str = ""              # single-key mnemonic for the yazi menu
+    aliases: tuple = ()
+    note: str = ""
+    # True when the operation prints to stdout and writes nothing, so a caller
+    # should page it rather than report one line. `writes_when` names the flags
+    # that turn it into a write after all -- `toc` lists bookmarks until --set.
+    reads: bool = False
+    writes_when: tuple = ()
+
+
+RANGE_PROMPT = "Pages: 1-3,7,10- / odd / even / -1 = last / blank = all"
+
+OPS: list = [
+    # --- inspect -----------------------------------------------------------
+    Op("info", "Inspect", "Everything about this PDF", op_info, key="i",
+       reads=True, aliases=("i", "stat")),
+    Op("pages", "Inspect", "Per-page table: size, rotation, text, images",
+       op_pages, key="p", reads=True),
+    Op("text", "Inspect", "Extract the text", op_text, paged=True, key="t", reads=True, writes_when=("--out",),
+       opts=[Opt("--mode", "extraction mode", prompt="Mode", default="layout",
+                 choices=("layout", "plain", "blocks", "words", "html", "xml", "json")),
+             Opt("--out", "write here instead of stdout",
+                 prompt="Save to (blank = print it)")]),
+    Op("search", "Inspect", "Find a regex, with page numbers", op_search,
+       args="file+pattern", key="/", reads=True,
+       opts=[Opt("--case", "match case", kind="flag")]),
+    Op("fonts", "Inspect", "Fonts used, and whether they are embedded",
+       op_fonts, key="f", reads=True),
+    Op("images", "Inspect", "Pull out the embedded images", op_images,
+       paged=True, key="I",
+       opts=[Opt("--out", "directory to write into", prompt="Output directory (blank = beside it)"),
+             Opt("--min-size", "ignore images smaller than this, in pixels",
+                 kind="int", default=16, prompt="Skip images under N px")]),
+    Op("toc", "Inspect", "Show or replace the bookmarks", op_toc, writes=True,
+       key="b", reads=True, writes_when=("--set",),
+       opts=[Opt("--set", "replace the bookmarks from an indented `Title :: page` file",
+                 prompt="Bookmark file to import (blank = just show them)")]),
+    Op("links", "Inspect", "List every link", op_links, key="l", reads=True),
+    Op("annots", "Inspect", "List annotations and comments", op_annots, key="a",
+       reads=True),
+    Op("forms", "Inspect", "List form fields and their values", op_forms, key="F",
+       reads=True),
+    Op("attachments", "Inspect", "List or extract embedded files", op_attachments,
+       key="A", reads=True, writes_when=("--extract",), aliases=("detach",),
+       opts=[Opt("--extract", "write them out rather than listing them", kind="flag",
+                 prompt="Extract them? (blank = just list)"),
+             Opt("--out", "directory to extract into")]),
+    Op("diff", "Inspect", "Compare two PDFs page by page", op_diff,
+       args="file+other", key="d", reads=True,
+       opts=[Opt("--brief", "name the changed pages without the diff", kind="flag")]),
+
+    # --- pages -------------------------------------------------------------
+    Op("merge", "Pages", "Join PDFs end to end", op_merge, args="files", key="m",
+       opts=[Opt("--out", "the merged file", prompt="Save merged PDF as"),
+             Opt("--force", "overwrite the output", kind="flag"),
+             Opt("--flat", "no per-input bookmarks", kind="flag")]),
+    Op("split", "Pages", "Cut into several PDFs", op_split, key="s",
+       opts=[Opt("--every", "pages per output file", kind="int",
+                 prompt="Pages per file (blank = 1)"),
+             Opt("--at", "cut before these pages, e.g. 5,12", prompt="Or cut before pages"),
+             Opt("--chunks", "this many files of equal length", kind="int",
+                 prompt="Or split into N files"),
+             Opt("--bookmarks", "one file per bookmark", kind="flag",
+                 prompt="Or split on bookmarks? (y)"),
+             Opt("--pages", "pull out just this range as one file"),
+             Opt("--depth", "bookmark depth to split on", kind="int", default=1),
+             Opt("--out", "directory for the parts"),
+             Opt("--force", "overwrite existing parts", kind="flag")]),
+    Op("extract", "Pages", "Copy a page range into a new PDF", op_extract,
+       paged=True, key="x",
+       opts=[Opt("--out", "the new file"), Opt("--force", "overwrite", kind="flag")]),
+    Op("delete", "Pages", "Remove pages", op_delete, paged=True, writes=True, key="D"),
+    Op("insert", "Pages", "Insert another PDF's pages into this one", op_insert,
+       args="file+other", writes=True, key="n",
+       opts=[Opt("--at", "insert before this page; 0 prepends, blank appends",
+                 prompt="Insert before page (blank = append)"),
+             Opt("--pages", "which of the other file's pages to take",
+                 prompt="Pages to take from it (blank = all)")]),
+    Op("reorder", "Pages", "Rebuild the page order; omitted pages are dropped",
+       op_reorder, writes=True, key="o",
+       opts=[Opt("--order", "the new order, e.g. 3,1,2,5-", prompt="New page order",
+                 metavar="ORDER")]),
+    Op("reverse", "Pages", "Reverse the page order", op_reverse, writes=True, key="R"),
+    Op("rotate", "Pages", "Rotate pages", op_rotate, paged=True, writes=True, key="r",
+       opts=[Opt("--degrees", "90, 180 or 270", kind="int", default=90,
+                 prompt="Degrees (90 / 180 / 270)"),
+             Opt("--relative", "turn further rather than set an absolute angle",
+                 kind="flag")]),
+    Op("blank", "Pages", "Insert blank pages", op_blank, writes=True, key="B",
+       opts=[Opt("--at", "insert before this page; blank appends",
+                 prompt="Insert before page (blank = append)"),
+             Opt("--count", "how many", kind="int", default=1, prompt="How many")]),
+    Op("crop", "Pages", "Crop pages, or trim to the ink", op_crop, paged=True,
+       writes=True, key="c",
+       opts=[Opt("--trim", "crop to the drawn content", kind="flag",
+                 prompt="Trim to content? (y / blank = use margins)"),
+             Opt("--margin", "take this many points off every side", kind="float",
+                 prompt="Or margin to remove, in points"),
+             Opt("--box", "an explicit crop box: x0,y0,x1,y1 in points"),
+             Opt("--pad", "points to leave around the ink when trimming", kind="float"),
+             Opt("--top", "top margin", kind="float"),
+             Opt("--bottom", "bottom margin", kind="float"),
+             Opt("--left", "left margin", kind="float"),
+             Opt("--right", "right margin", kind="float")],
+       note="only changes what is drawn; use redact to remove content"),
+    Op("resize", "Pages", "Scale every page onto a standard paper size",
+       op_resize, writes=True, key="z",
+       opts=[Opt("--size", "A4, Letter, A3, ... or 595x842", default="a4",
+                 prompt="Paper size", choices=tuple(k.lower() for k in PAPERS)),
+             Opt("--keep-orientation", "leave landscape pages landscape",
+                 kind="flag", default=True)]),
+    Op("nup", "Pages", "Several pages per sheet", op_nup, key="u",
+       opts=[Opt("--n", "pages per sheet", kind="int", default=2,
+                 prompt="Pages per sheet (2 / 4 / 6 / 9 / 16)"),
+             Opt("--cols", "columns", kind="int"), Opt("--rows", "rows", kind="int"),
+             Opt("--landscape", "landscape sheets", kind="flag"),
+             Opt("--frame", "draw a thin frame round each page", kind="flag"),
+             Opt("--paper", "pdfjam paper name, e.g. a4paper"),
+             Opt("--out", "the new file"), Opt("--force", "overwrite", kind="flag")]),
+    Op("booklet", "Pages", "Saddle-stitch imposition: fold once, staple",
+       op_booklet, key="k",
+       opts=[Opt("--signature", "pages per signature, a multiple of 4", kind="int",
+                 default=4),
+             Opt("--out", "the new file"), Opt("--force", "overwrite", kind="flag")]),
+    Op("poster", "Pages", "Cut each page into tiles, to print it large",
+       op_poster, key="P",
+       opts=[Opt("--cols", "tiles across", kind="int", default=2, prompt="Tiles across"),
+             Opt("--rows", "tiles down", kind="int", default=2, prompt="Tiles down"),
+             Opt("--overlap", "overlap in points, for glueing", kind="float", default=0),
+             Opt("--out", "the new file"), Opt("--force", "overwrite", kind="flag")]),
+
+    # --- content -----------------------------------------------------------
+    Op("watermark", "Content", "Draw text or an image across the pages",
+       op_watermark, paged=True, writes=True, key="w",
+       opts=[Opt("--text", "the words to draw", prompt="Watermark text"),
+             Opt("--image", "an image to draw instead"),
+             Opt("--color", "#rrggbb or a colour name", default="#808080",
+                 prompt="Colour (blank = grey)"),
+             Opt("--opacity", "0 to 1", kind="float", default=0.18,
+                 prompt="Opacity 0-1 (blank = 0.18)"),
+             Opt("--angle", "degrees; 45 is the diagonal default", kind="float"),
+             Opt("--size", "font size in points; scaled to the page if omitted",
+                 kind="float"),
+             Opt("--scale", "image width as a fraction of the page", kind="float"),
+             Opt("--font", "helv, hebo, times, cour", default="hebo"),
+             Opt("--under", "draw beneath the content instead of over it", kind="flag")],
+       note="a visible mark, not protection; it can be removed again"),
+    Op("stamp", "Content", "Header, footer or corner text", op_stamp, paged=True,
+       writes=True, key="S",
+       opts=[Opt("--text", "text; {page} {pages} {total} {file} {date} {roman} expand",
+                 default="{page}", prompt="Text ({page}, {pages}, {date}, {file})"),
+             Opt("--position", "where it goes", default="bottom-center",
+                 prompt="Position", choices=tuple(POSITIONS)),
+             Opt("--size", "font size", kind="float", default=9),
+             Opt("--color", "#rrggbb or a name", default="#000000"),
+             Opt("--margin", "distance from the edge, in points", kind="float", default=24),
+             Opt("--start", "number the first stamped page as this", kind="int", default=1),
+             Opt("--font", "helv, hebo, times, cour", default="helv")]),
+    Op("number", "Content", "Add page numbers", op_number, paged=True,
+       writes=True, key="#",
+       opts=[Opt("--text", "format", default="{page} / {pages}",
+                 prompt="Format (blank = 3 / 12)"),
+             Opt("--position", "where", default="bottom-center", prompt="Position",
+                 choices=tuple(POSITIONS)),
+             Opt("--start", "first number", kind="int", default=1,
+                 prompt="Start numbering at"),
+             Opt("--size", "font size", kind="float", default=9),
+             Opt("--color", "#rrggbb or a name", default="#000000"),
+             Opt("--margin", "distance from the edge", kind="float", default=24),
+             Opt("--font", "helv, hebo, times, cour", default="helv")]),
+    Op("overlay", "Content", "Draw another PDF over this one (letterheads)",
+       op_overlay, args="file+other", paged=True, writes=True, key="O",
+       opts=[Opt("--under", "draw it beneath instead", kind="flag",
+                 prompt="Put it behind the content? (y)"),
+             Opt("--first-only", "always use the overlay's first page", kind="flag")]),
+    Op("redact", "Content", "Really remove text, not just cover it", op_redact,
+       paged=True, writes=True, key="X",
+       opts=[Opt("--text", "remove every occurrence of this literal string",
+                 prompt="Text to remove"),
+             Opt("--pattern", "remove everything matching this regex",
+                 prompt="Or a regex to remove"),
+             Opt("--box", "blank out an area: x0,y0,x1,y1 in points"),
+             Opt("--color", "fill colour for the removed area", default="black"),
+             Opt("--case", "match case", kind="flag"),
+             Opt("--keep-images", "do not remove images under a redaction", kind="flag"),
+             Opt("--no-sanitize", "skip the metadata and script scrub", kind="flag")],
+       note="irreversible, and the right operation when it must not be recoverable"),
+    Op("sanitize", "Content", "Strip JavaScript, metadata, hidden text, attachments",
+       op_sanitize, writes=True, key="C"),
+    Op("flatten", "Content", "Burn forms and annotations into the page",
+       op_flatten, writes=True, key="L"),
+    Op("fill", "Content", "Set form field values", op_fill, writes=True, key="e",
+       opts=[Opt("--set", "name=value, repeatable", kind="list",
+                 prompt="name=value (space-separated for several)"),
+             Opt("--json", "a JSON object of field -> value"),
+             Opt("--flatten", "make the values permanent", kind="flag",
+                 prompt="Flatten afterwards? (y)")]),
+    Op("meta", "Content", "Read, set or wipe the document metadata", op_meta,
+       writes=True, key="M", reads=True, writes_when=("--set", "--clear"),
+       opts=[Opt("--set", "key=value: title, author, subject, keywords, creator, producer",
+                 kind="list", prompt="key=value (blank = just show)"),
+             Opt("--clear", "remove all of it", kind="flag",
+                 prompt="Wipe it all instead? (y)")]),
+    Op("attach", "Content", "Embed files inside the PDF", op_attach,
+       args="file+rest", writes=True, key="T"),
+
+    # --- security ----------------------------------------------------------
+    Op("encrypt", "Security", "Password-protect with AES-256", op_encrypt,
+       writes=True, key="E",
+       opts=[Opt("--user", "password needed to open the file at all",
+                 prompt="Open password (the one that actually protects it)"),
+             Opt("--owner", "password that unlocks the permissions",
+                 prompt="Owner password (blank = same)"),
+             Opt("--allow", "permissions to grant, or all / none",
+                 default="print,copy,accessibility", prompt="Allow (print,copy,...)")]),
+    Op("decrypt", "Security", "Remove the password (you must know it)",
+       op_decrypt, writes=True, key="U"),
+
+    # --- optimize ----------------------------------------------------------
+    Op("compress", "Optimize", "Make it smaller", op_compress, writes=True, key="g",
+       opts=[Opt("--level", "how hard to squeeze", default="ebook", prompt="Level",
+                 choices=tuple(GS_LEVELS)),
+             Opt("--dpi", "downsample images to this resolution", kind="int",
+                 prompt="Image DPI cap (blank = use the level)"),
+             Opt("--force-bigger", "keep the result even if it grew", kind="flag")]),
+    Op("grayscale", "Optimize", "Convert to grayscale", op_grayscale,
+       writes=True, key="G", aliases=("greyscale",)),
+    Op("repair", "Optimize", "Rebuild a damaged PDF", op_repair, key="!",
+       opts=[Opt("--out", "the repaired file"),
+             Opt("--force", "overwrite", kind="flag")]),
+    Op("linearize", "Optimize", "Rewrite for fast web view", op_linearize,
+       writes=True, key="W"),
+    Op("ocr", "Optimize", "Add a searchable text layer to a scan", op_ocr,
+       writes=True, key="c",
+       opts=[Opt("--lang", "tesseract language codes, e.g. eng+deu",
+                 prompt="Language (blank = eng)"),
+             Opt("--force-ocr", "re-OCR pages that already have text", kind="flag"),
+             Opt("--deskew", "straighten crooked scans", kind="flag",
+                 prompt="Deskew? (y)"),
+             Opt("--clean", "clean the page image before OCR", kind="flag"),
+             Opt("--optimize", "ocrmypdf optimisation level 0-3", kind="int")]),
+
+    # --- convert -----------------------------------------------------------
+    Op("to", "Convert", "PDF into another format", op_to, args="file+target",
+       paged=True, key="2",
+       opts=[Opt("--dpi", "render resolution for image targets", kind="int",
+                 default=150, prompt="DPI for image output (blank = 150)"),
+             Opt("--quality", "JPEG/WebP quality 1-100", kind="int", default=90),
+             Opt("--alpha", "keep transparency in PNG output", kind="flag"),
+             Opt("--mode", "text extraction mode, for txt", default="layout"),
+             Opt("--complex", "pdftohtml complex mode, keeps the layout", kind="flag"),
+             Opt("--out", "file, or directory when there are several pages"),
+             Opt("--force", "overwrite", kind="flag")]),
+    Op("from", "Convert", "Anything into a PDF", op_from, args="files", key="1",
+       opts=[Opt("--out", "the new PDF", prompt="Save PDF as (blank = beside the input)"),
+             Opt("--merge", "several images into one PDF rather than one each",
+                 kind="flag", prompt="Merge the images into one PDF? (y)"),
+             Opt("--size", "put images on standard paper instead of their own size",
+                 prompt="Paper size (blank = image's own size)",
+                 choices=tuple(k.lower() for k in PAPERS)),
+             Opt("--dpi", "assumed image resolution, for page size", kind="int",
+                 default=96),
+             Opt("--sort", "order image inputs naturally (page2 before page10)",
+                 kind="flag", default=True),
+             Opt("--toc", "add a table of contents, for markup inputs", kind="flag"),
+             Opt("--force", "overwrite", kind="flag")]),
+]
+
+BY_NAME = {}
+for _op in OPS:
+    BY_NAME[_op.name] = _op
+    for _alias in _op.aliases:
+        BY_NAME.setdefault(_alias, _op)
+
+
+# ===========================================================================
+# COMMAND LINE
+# ===========================================================================
+
+GROUP_ORDER = ["Inspect", "Pages", "Content", "Security", "Optimize", "Convert"]
+
+
+def add_op_parser(sub, op: Op) -> None:
+    p = sub.add_parser(op.name, help=op.label, aliases=list(op.aliases),
+                       description=(op.fn.__doc__ or op.label).strip(),
+                       formatter_class=argparse.RawDescriptionHelpFormatter)
+    if op.args == "files":
+        p.add_argument("files", nargs="+", help="input files")
+    else:
+        p.add_argument("file", help="the PDF")
+        if op.args == "file+other":
+            p.add_argument("other", help="the second PDF")
+        elif op.args == "file+target":
+            p.add_argument("target", help="target format: "
+                           + ", ".join(sorted(TO_TARGETS)))
+        elif op.args == "file+pattern":
+            p.add_argument("pattern", help="a regular expression")
+        elif op.args == "file+rest":
+            p.add_argument("attachments", nargs="+", help="files to embed")
+
+    declared = {o.flag for o in op.opts}
+    if op.paged and "--pages" not in declared:
+        p.add_argument("--pages", metavar="RANGE", help=RANGE_PROMPT)
+    for o in op.opts:
+        kw: dict = {"help": o.help}
+        if o.kind == "flag":
+            if o.default is True:
+                kw["action"] = argparse.BooleanOptionalAction
+                kw["default"] = True
+            else:
+                kw["action"] = "store_true"
+        elif o.kind == "list":
+            kw["action"] = "append"
+            kw["metavar"] = o.metavar or "VALUE"
+        else:
+            kw["type"] = {"int": int, "float": float}.get(o.kind, str)
+            kw["default"] = o.default
+            kw["metavar"] = o.metavar or o.flag.lstrip("-").upper().replace("-", "_")
+            if o.choices:
+                kw["choices"] = o.choices
+                kw["metavar"] = o.metavar or "{" + "|".join(map(str, o.choices[:6])) + \
+                    ("|..." if len(o.choices) > 6 else "") + "}"
+        # -o is the short form everywhere, including on the operations that
+        # declare --out themselves to give it their own help text.
+        names = ("-o", "--out") if o.flag == "--out" else (o.flag,)
+        p.add_argument(*names, **kw)
+
+    if op.writes:
+        if "--out" not in declared:
+            p.add_argument("-o", "--out", metavar="PATH",
+                           help="where to write the result (default: beside the input)")
+        if "--force" not in declared:
+            p.add_argument("--force", action="store_true", help="overwrite the output")
+        p.add_argument("--inplace", action="store_true",
+                       help="replace the input, via a temp file so a crash cannot "
+                            "truncate it")
+    else:
+        if "--out" not in declared:
+            p.add_argument("-o", "--out", metavar="PATH", help="where to write")
+        if "--force" not in declared:
+            p.add_argument("--force", action="store_true", help="overwrite the output")
+    p.add_argument("--password", metavar="PW",
+                   help="password for an encrypted input")
+    p.set_defaults(_op=op)
+
+
+def fill_missing(ns: argparse.Namespace, op: Op) -> argparse.Namespace:
+    """Give every attribute an operation's function might read a value.
+
+    Operations share helpers and some read a flag only another declares -- the
+    `to` targets call `op_text`, which wants `--mode`. Rather than declare every
+    flag on every subcommand, which would make `pdfx rotate --help` unreadable,
+    the gaps are filled with None here. This is the one place that knows the
+    union, so a missing flag shows up as a wrong result in testing rather than
+    as an AttributeError in front of a user.
+    """
+    for name in ("pages", "out", "force", "inplace", "password", "mode", "dpi",
+                 "quality", "alpha", "complex", "toc", "merge", "size", "sort",
+                 "set", "clear", "json", "flatten", "text", "image", "color",
+                 "opacity", "angle", "scale", "font", "under", "position",
+                 "margin", "start", "level", "lang", "deskew", "clean",
+                 "optimize", "force_ocr", "force_bigger", "keep_images",
+                 "no_sanitize", "case", "pattern", "box", "trim", "pad", "top",
+                 "bottom", "left", "right", "relative", "degrees", "at", "count",
+                 "order", "every", "chunks", "bookmarks", "depth", "n", "cols",
+                 "rows", "landscape", "frame", "paper", "overlap", "signature",
+                 "keep_orientation", "user", "owner", "allow", "flat", "extract",
+                 "brief", "min_size", "first_only", "attachments", "sequential",
+                 "repeat_last"):
+        if not hasattr(ns, name):
+            setattr(ns, name, None)
+    return ns
+
+
+def print_help() -> None:
+    print(bold("pdfx") + " -- everything you do to a PDF\n")
+    print(f"  pdfx <operation> <file> [options]      {dim('one operation')}")
+    print(f"  pdfx <operation> --help                {dim('its options in full')}")
+    print(f"  pdfx ops --json                        {dim('the table below, machine-readable')}\n")
+    for group in GROUP_ORDER:
+        print(blue(group.upper()))
+        for op in (o for o in OPS if o.group == group):
+            arg = {"files": "FILES...", "file+other": "FILE OTHER",
+                   "file+target": "FILE FORMAT", "file+pattern": "FILE REGEX",
+                   "file+rest": "FILE FILES..."}.get(op.args, "FILE")
+            print(f"  {bold(op.name.ljust(12))} {dim(arg.ljust(14))} {op.label}")
+            if op.note:
+                print(f"  {' ' * 27} {yellow(op.note)}")
+        print()
+    print(blue("CONVERSION TARGETS") + dim("  (pdfx to FILE <target>)"))
+    for t, why in sorted(TO_TARGETS.items()):
+        print(f"  {bold(('.' + t).ljust(8))} {why}")
+    print()
+    print(blue("PAGE RANGES") + "  " + RANGE_PROMPT)
+    print(blue("BACKENDS") + "   " + ", ".join(
+        (green(p) if have(p) else red(p + " (missing)"))
+        for p in ("gs", "mutool", "pdfjam", "pdftotext", "pdftocairo", "pdftohtml",
+                  "soffice", "pandoc", "ocrmypdf", "omniconvert")))
+    print(dim("           a missing backend disables only the operations that need it"))
+
+
+def ops_json() -> str:
+    """The operation table as JSON, for ~/.config/yazi/plugins/pdfx.yazi.
+
+    Only options carrying a `prompt` are listed: those are the ones the menu
+    asks about. The plugin asks them in order, drops the blank answers, and
+    passes the rest through, so an operation added above needs no Lua change.
+    """
+    out = []
+    for op in OPS:
+        out.append({
+            "name": op.name,
+            "group": op.group,
+            "label": op.label,
+            "key": op.key,
+            "args": op.args,
+            "writes": op.writes,
+            "reads": op.reads,
+            "writes_when": list(op.writes_when),
+            "paged": op.paged,
+            "note": op.note,
+            "inputs": (
+                [{"flag": "--pages", "prompt": RANGE_PROMPT, "kind": "str",
+                  "default": ""}]
+                if op.paged and not any(o.flag == "--pages" for o in op.opts) else []
+            ) + [
+                {"flag": o.flag, "prompt": o.prompt, "kind": o.kind,
+                 "default": "" if o.default is None else str(o.default),
+                 "choices": list(o.choices)}
+                for o in op.opts if o.prompt
+            ],
+        })
+    return json.dumps({
+        "groups": GROUP_ORDER,
+        "targets": TO_TARGETS,
+        "backends": {p: have(p) for p in
+                     ("gs", "mutool", "pdfjam", "pdftotext", "pdftocairo",
+                      "pdftohtml", "soffice", "pandoc", "ocrmypdf", "omniconvert")},
+        "ops": out,
+    }, indent=1)
+
+
+def main(argv: list) -> int:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print_help()
+        return 0
+    if argv[0] == "ops":
+        if "--json" in argv or len(argv) == 1:
+            print(ops_json())
+            return 0
+        for op in OPS:
+            print(op.name)
+        return 0
+    if argv[0] in ("-V", "--version", "version"):
+        print(f"pdfx 1.0  PyMuPDF {pymupdf.version[0]}  MuPDF {pymupdf.version[1]}")
+        return 0
+
+    parser = argparse.ArgumentParser(
+        prog="pdfx", add_help=False,
+        description="everything you do to a PDF -- `pdfx help` for the full list")
+    sub = parser.add_subparsers(dest="op", metavar="OPERATION")
+    for op in OPS:
+        add_op_parser(sub, op)
+    parser.add_argument("-h", "--help", action="store_true")
+
+    ns = parser.parse_args(argv)
+    if getattr(ns, "help", False) or not getattr(ns, "_op", None):
+        print_help()
+        return 0
+    op: Op = ns._op
+    fill_missing(ns, op)
+    try:
+        op.fn(ns)
+    except Missing as e:
+        print(f"{red('pdfx:')} {e}", file=sys.stderr)
+        return 3
+    except Fail as e:
+        print(f"{red('pdfx:')} {e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print(f"\n{yellow('interrupted')} -- no file was replaced", file=sys.stderr)
+        return 130
+    except Exception as e:  # a library error the user still has to act on
+        print(f"{red('pdfx:')} {type(e).__name__}: {e}", file=sys.stderr)
+        if os.environ.get("PDFX_DEBUG"):
+            raise
+        print(dim("  set PDFX_DEBUG=1 for the traceback"), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

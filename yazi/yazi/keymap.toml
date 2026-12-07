@@ -45,6 +45,28 @@ on   = [ "c", "Z", "m" ]
 run  = "plugin omniconvert -- md"
 desc = "Convert -> Markdown (no menu)"
 
+# ── PDFs ───────────────────────────────────────────────────────────────────
+# <C-p> rather than a letter: every mnemonic letter is already a yazi default
+# (`p` and `P` are paste), and taking one of those to put a PDF menu on it
+# would be a bad trade. The menu itself is built from `pdfx ops --json`, so
+# everything ~/.local/bin/pdfx can do is two keypresses away and nothing needs
+# a binding of its own. See ~/.config/yazi/plugins/pdfx.yazi/README.md.
+[[mgr.prepend_keymap]]
+on   = "<C-p>"
+run  = "plugin pdfx"
+desc = "PDF: info, split, merge, stamp, convert... (menu)"
+
+# The two reached for most often, without the menu.
+[[mgr.prepend_keymap]]
+on   = [ "c", "Z", "p" ]
+run  = "plugin pdfx -- from"
+desc = "Convert -> PDF (no menu)"
+
+[[mgr.prepend_keymap]]
+on   = [ "c", "Z", "i" ]
+run  = "plugin pdfx -- info"
+desc = "PDF info (no menu)"
+
 [[mgr.prepend_keymap]]
 on   = "M"
 run  = "plugin mount"

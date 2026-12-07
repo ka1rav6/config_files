@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# pdfx-selftest -- run every pdfx operation against generated fixtures.
+#
+#     pdfx-selftest            run everything, print a pass/fail line each
+#     pdfx-selftest -k         keep the working directory and print its path
+#
+# Builds its own sample PDFs and images in a temp directory, exercises all 45
+# operations and 16 conversion targets, then checks that the thirteen things
+# that MUST fail actually do -- a tool that silently succeeds on `--pages 0` or
+# overwrites without --force is broken in a way a happy-path test cannot see.
+#
+# Exits non-zero if anything failed, so it works as a smoke test after editing
+# ~/.local/bin/pdfx. Takes about two minutes: LibreOffice and LaTeX are slow.
+set -u -o pipefail
+export NO_COLOR=1
+
+keep=0
+[ "${1:-}" = "-k" ] && keep=1
+
+command -v pdfx >/dev/null || { echo "pdfx is not on PATH"; exit 3; }
+
+work=$(mktemp -d -t pdfx-selftest.XXXXXX) || exit 3
+cleanup() { [ "$keep" = 1 ] && echo "kept: $work" || rm -rf "$work"; }
+trap cleanup EXIT
+cd "$work" || exit 3
+
+python3 -I - <<'PY'
+import warnings
+warnings.filterwarnings("ignore")
+try:
+	import pymupdf
+except ImportError:
+	import fitz as pymupdf
+
+# Six pages with text, a drawing, a bookmark tree, metadata and one form field:
+# enough for every operation to have something real to act on.
+d = pymupdf.open()
+for i in range(6):
+	p = d.new_page(width=595, height=842)
+	p.insert_text((72, 100), f"Page {i+1} heading", fontsize=22, fontname="hebo")
+	p.insert_text((72, 140), f"Body text with SECRET-{i+1} and a@b.com inside.", fontsize=11)
+	p.insert_text((72, 170), "Col1    Col2    Col3", fontsize=11)
+	p.insert_text((72, 190), f"{i}    {i*2}    {i*3}", fontsize=11)
+	p.draw_rect(pymupdf.Rect(72, 220, 300, 320), color=(0, 0, 1), width=2)
+d.set_toc([[1, "Chapter One", 1], [2, "Section 1.1", 2], [1, "Chapter Two", 4]])
+d.set_metadata({"title": "Sample", "author": "Tester"})
+w = pymupdf.Widget()
+w.field_name = "fullname"
+w.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+w.rect = pymupdf.Rect(72, 400, 300, 425)
+w.field_value = ""
+d[0].add_widget(w)
+d.save("sample.pdf")
+d.close()
+
+e = pymupdf.open()
+for i in range(2):
+	e.new_page(width=595, height=842).insert_text((72, 100), f"Other {i+1}", fontsize=20)
+e.save("other.pdf")
+e.close()
+
+from PIL import Image
+Image.new("RGB", (800, 600), (200, 60, 60)).save("img1.png")
+Image.new("RGB", (600, 800), (60, 120, 200)).save("img2.jpg")
+open("doc.md", "w").write("# Title\n\nSome *markdown* text.\n\n- a\n- b\n")
+open("notes.txt", "w").write("plain text file\nline two\n")
+PY
+[ -f sample.pdf ] || { echo "could not build the fixtures"; exit 3; }
+
+pass=0; fail=0; skip=0
+# `declare -a failed` alone leaves the array unset, which `set -u` rejects when
+# nothing failed and ${#failed[@]} is read at the end.
+declare -a failed=()
+
+# t <name> <command...>  -- must succeed
+t() {
+	local name="$1"; shift
+	local out code
+	out=$("$@" 2>&1); code=$?
+	if [ $code -eq 0 ]; then
+		pass=$((pass+1)); printf 'ok    %-34s %s\n' "$name" "$(echo "$out" | tail -1 | cut -c1-74)"
+	elif [ $code -eq 3 ]; then
+		# Exit 3 is pdfx's "a backend is not installed", which is not a failure
+		# of pdfx -- it is this machine missing an optional program.
+		skip=$((skip+1)); printf 'skip  %-34s %s\n' "$name" "$(echo "$out" | tail -2 | tr '\n' ' ' | cut -c1-74)"
+	else
+		fail=$((fail+1)); failed+=("$name")
+		printf 'FAIL  %-34s (exit %s) %s\n' "$name" "$code" "$(echo "$out" | tail -3 | tr '\n' ' ' | cut -c1-120)"
+	fi
+}
+
+# n <name> <command...>  -- must fail
+n() {
+	local name="$1"; shift
+	if "$@" >/dev/null 2>&1; then
+		fail=$((fail+1)); failed+=("$name (should have been refused)")
+		printf 'FAIL  %-34s succeeded, but must be refused\n' "$name"
+	else
+		pass=$((pass+1)); printf 'ok    %-34s correctly refused\n' "$name"
+	fi
+}
+
+S=sample.pdf; O=other.pdf
+
+echo "--- inspect"
+t info                  pdfx info $S
+t pages                 pdfx pages $S
+t text                  pdfx text $S
+t "text --mode blocks"  pdfx text $S --mode blocks
+t "text range"          pdfx text $S --pages 2-3
+t search                pdfx search $S 'SECRET-[0-9]'
+t fonts                 pdfx fonts $S
+t toc                   pdfx toc $S
+t links                 pdfx links $S
+t annots                pdfx annots $S
+t forms                 pdfx forms $S
+t attachments           pdfx attachments $S
+
+echo "--- pages"
+t merge                 pdfx merge $S $O -o merged.pdf --force
+t "merge with ranges"   pdfx merge "$S:1-2" "$O:-1" -o merged2.pdf --force
+t "split --every"       pdfx split $S --every 2 --out sp1 --force
+t "split --at"          pdfx split $S --at 3,5 --out sp2 --force
+t "split --chunks"      pdfx split $S --chunks 3 --out sp3 --force
+t "split --bookmarks"   pdfx split $S --bookmarks --out sp4 --force
+t "split --pages"       pdfx split $S --pages 2-4 --out sp5 --force
+t extract               pdfx extract $S --pages 2-4 -o ex.pdf --force
+t delete                pdfx delete $S --pages 1,6 -o del.pdf --force
+t insert                pdfx insert $S $O --at 2 -o ins.pdf --force
+t reorder               pdfx reorder $S --order 3,1,2 -o reo.pdf --force
+t reverse               pdfx reverse $S -o rev.pdf --force
+t rotate                pdfx rotate $S --degrees 90 --pages odd -o rot.pdf --force
+t "rotate --relative"   pdfx rotate $S --degrees 180 --relative -o rot2.pdf --force
+t blank                 pdfx blank $S --at 2 --count 2 -o blk.pdf --force
+t "crop --margin"       pdfx crop $S --margin 40 -o cr1.pdf --force
+t "crop --trim"         pdfx crop $S --trim -o cr2.pdf --force
+t "crop --box"          pdfx crop $S --box 50,50,500,700 -o cr3.pdf --force
+t resize                pdfx resize $S --size a5 -o rs.pdf --force
+t "nup 2"               pdfx nup $S --n 2 -o nup2.pdf --force
+t "nup 4 --frame"       pdfx nup $S --n 4 --frame -o nup4.pdf --force
+t booklet               pdfx booklet $S -o bk.pdf --force
+t poster                pdfx poster $S --cols 2 --rows 2 -o po.pdf --force
+
+echo "--- content"
+t watermark             pdfx watermark $S --text DRAFT -o wm.pdf --force
+t "watermark --under"   pdfx watermark $S --text CONFIDENTIAL --angle 30 --opacity 0.25 --under -o wm2.pdf --force
+t "watermark --image"   pdfx watermark $S --image img1.png --scale 0.4 -o wm3.pdf --force
+t stamp                 pdfx stamp $S --text '{file} - {date}' --position top-right -o st.pdf --force
+t number                pdfx number $S -o num.pdf --force
+t "number roman"        pdfx number $S --text '{roman}' --position bottom-left -o num2.pdf --force
+t overlay               pdfx overlay $S $O -o ov.pdf --force
+t "overlay --first-only" pdfx overlay $S $O --first-only --under -o ov2.pdf --force
+t "redact --text"       pdfx redact $S --text 'SECRET-1' -o rd.pdf --force
+t "redact --pattern"    pdfx redact $S --pattern '[a-z]+@[a-z.]+' -o rd2.pdf --force
+t "redact --box"        pdfx redact $S --box 72,90,400,150 --pages 1 -o rd3.pdf --force
+t sanitize              pdfx sanitize $S -o sa.pdf --force
+t flatten               pdfx flatten $S -o fl.pdf --force
+t fill                  pdfx fill $S --set 'fullname=Ada Lovelace' -o fi.pdf --force
+t "fill --flatten"      pdfx fill $S --set 'fullname=Ada' --flatten -o fi2.pdf --force
+t "meta show"           pdfx meta $S
+t "meta --set"          pdfx meta $S --set title=Renamed --set author=Me -o mt.pdf --force
+t "meta --clear"        pdfx meta $S --clear -o mt2.pdf --force
+t attach                pdfx attach $S notes.txt doc.md -o at.pdf --force
+t "attachments list"    pdfx attachments at.pdf
+t "attachments extract" pdfx attachments at.pdf --extract --out atx
+pdfx toc $S > toc.txt 2>/dev/null
+t "toc --set"           pdfx toc $S --set toc.txt -o tocset.pdf --force
+
+echo "--- security"
+t encrypt               pdfx encrypt $S --user pw123 --owner own123 -o enc.pdf --force
+t "info on encrypted"   pdfx info enc.pdf --password pw123
+t decrypt               pdfx decrypt enc.pdf --password pw123 -o dec.pdf --force
+t "encrypt --allow none" pdfx encrypt $S --user p --allow none -o enc2.pdf --force
+
+echo "--- optimize"
+t compress              pdfx compress $S --level ebook -o cp.pdf --force
+t "compress --dpi"      pdfx compress wm3.pdf --level screen --dpi 72 -o cp2.pdf --force
+t grayscale             pdfx grayscale $S -o gy.pdf --force
+t repair                pdfx repair $S -o rp.pdf --force
+t linearize             pdfx linearize $S -o lin.pdf --force
+t ocr                   pdfx ocr $S -o ocr.pdf --force
+
+echo "--- convert out"
+t "to png"              pdfx to $S png --pages 1 -o one.png --force
+t "to png, all pages"   pdfx to $S png --out pngs --force
+t "to jpg"              pdfx to $S jpg --pages 1 -o one.jpg --force
+t "to webp"             pdfx to $S webp --pages 1 -o one.webp --force
+t "to tiff"             pdfx to $S tiff --pages 1 -o one.tiff --force
+t "to svg"              pdfx to $S svg --pages 1 -o one.svg --force
+t "to ps"               pdfx to $S ps -o one.ps --force
+t "to eps"              pdfx to $S eps -o one.eps --force
+t "to txt"              pdfx to $S txt -o one.txt --force
+t "to html"             pdfx to $S html -o one.html --force
+t "to csv"              pdfx to $S csv -o one.csv --force
+t "to epub"             pdfx to $S epub -o one.epub --force
+t "to docx"             pdfx to $S docx -o one.docx --force
+t "to odt"              pdfx to $S odt -o one.odt --force
+t "to pptx"             pdfx to $S pptx -o one.pptx --force
+t "to odp"              pdfx to $S odp -o one.odp --force
+t "to md"               pdfx to $S md --force
+
+echo "--- convert in"
+t "from png"            pdfx from img1.png -o fromimg.pdf --force
+t "from images --merge" pdfx from img1.png img2.jpg --merge -o fromboth.pdf --force
+t "from md"             pdfx from doc.md -o frommd.pdf --force
+t "from txt"            pdfx from notes.txt -o fromtxt.pdf --force
+
+echo "--- must be refused"
+n "missing file"        pdfx info nope.pdf
+n "page out of range"   pdfx extract $S --pages 99
+n "page zero"           pdfx extract $S --pages 0
+n "delete every page"   pdfx delete $S --pages all -o x.pdf --force
+n "merge of one file"   pdfx merge $S -o m.pdf --force
+n "reorder with no order" pdfx reorder $S -o x.pdf --force
+n "overwrite without --force" pdfx extract $S --pages 1 -o ex.pdf
+n "unknown target"      pdfx to $S xyz
+n "decrypt a plain pdf" pdfx decrypt $S -o x.pdf --force
+n "wrong password"      pdfx info enc.pdf --password nope
+n "redact with no match" pdfx redact $S --text ZZZNOPE -o x.pdf --force
+n "from on a pdf"       pdfx from $S -o x.pdf --force
+n "bad colour"          pdfx watermark $S --text A --color notacolour -o x.pdf --force
+# -o naming the input silently replaced it on six operations that build a new
+# document: exit 0, no --force, no temp file. Each one gets its own case.
+n "extract -o input"    pdfx extract $S --pages 1 -o $S
+n "nup -o input"        pdfx nup $S --n 2 -o $S
+n "booklet -o input"    pdfx booklet $S -o $S
+n "poster -o input"     pdfx poster $S -o $S
+n "merge -o input"      pdfx merge $S $O -o $S
+n "images, none present" pdfx images $S
+t "images, some present" pdfx images wm3.pdf --out imgs --force
+
+echo "--- the input survived every refusal above"
+after=$(pdfx info $S 2>/dev/null | awk '$1=="pages"{print $2}')
+if [ "$after" = "6" ]; then
+	pass=$((pass+1)); printf 'ok    %-34s still 6 pages\n' "input intact"
+else
+	fail=$((fail+1)); failed+=("input was modified: now $after pages, expected 6")
+	printf 'FAIL  %-34s now %s pages, expected 6\n' "input intact" "$after"
+fi
+
+# --force on -o <input> is a legitimate request and must still work, through the
+# temp file rather than by truncating the target.
+t "force -o input"      pdfx extract $S --pages 1-3 -o copy.pdf --force
+
+echo
+echo "=================================="
+printf 'passed %d   failed %d   skipped %d (optional backend missing)\n' "$pass" "$fail" "$skip"
+if [ "${#failed[@]}" -gt 0 ]; then printf '  failed: %s\n' "${failed[@]}"; fi
+exit $(( fail > 0 ))

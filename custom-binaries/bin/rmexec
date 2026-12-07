@@ -3,8 +3,31 @@
 import os
 import sys
 
-dir = sys.argv[1]
+if len(sys.argv) not in [2, 3]:
+    print("Usage : rmexec -<flag> <dir>")
+    print("Flag option : -v")
+    print("Only one command line argument required")
+    sys.exit(1)
 
-for file in os.listdir(dir):
+arg = sys.argv[1]
+
+if arg == "-h" or arg == "help":
+    print("Usage : rmexec -<flag> <dir>")
+    print("Flag option : -v")
+    print("Only one command line argument required")
+
+
+verbose = False
+if arg == "-v":
+    if len(sys.argv) == 2:
+        print("Usage : rmexec -<flag> <dir>")
+        print("Flag option : -v")
+        print("Only one command line argument required")
+    verbose = True
+    arg = sys.argv[2]
+
+for file in os.listdir(arg):
     if os.path.isfile(file) and os.access(file, os.X_OK):
+        if verbose:
+            print(f"Removing file : {file}")
         os.remove(file)

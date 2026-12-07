@@ -1,0 +1,13 @@
+{
+  "name": "wine",
+  "mode": "dark",
+  "bg": "#1c0f14",
+  "surface": "#2a171f",
+  "surface2": "#3b212c",
+  "border": "#613a49",
+  "text": "#f6e4e6",
+  "muted": "#c6a2ab",
+  "a1": "#e8a598",
+  "a2": "#ecc488",
+  "a3": "#ff6275"
+}

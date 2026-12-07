@@ -1,13 +1,13 @@
 {
-  "name": "vesper",
-  "desc": "Vesper \u2014 peach and mint over pure dark",
-  "bg": "#101010",
-  "surface": "#1a1a1a",
-  "surface2": "#262626",
-  "border": "#3f3f3f",
-  "text": "#ffffff",
-  "muted": "#a8a8a8",
-  "a1": "#99ffe4",
-  "a2": "#ffc799",
-  "a3": "#ff8080"
+  "name": "wine",
+  "desc": "burgundy with rose gold",
+  "bg": "#1c0f14",
+  "surface": "#2a171f",
+  "surface2": "#3b212c",
+  "border": "#613a49",
+  "text": "#f6e4e6",
+  "muted": "#c6a2ab",
+  "a1": "#e8a598",
+  "a2": "#ecc488",
+  "a3": "#ff6275"
 }

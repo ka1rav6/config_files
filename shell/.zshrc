@@ -488,7 +488,89 @@ notify-build() {
 
 
 # =============================================================================
-# 8. TOOLCHAINS, PATH AND ENVIRONMENT
+# 8. TERMINAL TAB TITLES
+# =============================================================================
+# kitty's shell integration writes "~/dev/projects/foo/bar — zsh" into the title,
+# so a row of tabs opened in one tree reads as a row of identical truncated
+# paths. These two hooks write one short name instead: the directory's own name
+# while you sit at the prompt, the command's own name while one runs.
+#
+# THREE FILES, ONE BEHAVIOUR. ~/.config/kitty/kitty.conf carries
+# `shell_integration enabled no-title` so kitty stops writing its own title and
+# leaves it to these hooks, and ~/.config/nvim/lua/config/options.lua sets
+# 'titlestring' to the bare filename so an editor tab shows the file being
+# edited. Change one of the three and the tab shows whatever the other two last
+# wrote, which looks like a bug in the wrong place.
+#
+# OSC 2 is the window title; kitty's tab title follows it.
+#
+# THE GUARD IS TWO CONDITIONS, NOT ONE. $KITTY_WINDOW_ID alone does not mean
+# "directly in kitty": tmux seeds its server environment from whichever client
+# started it and its `update-environment` list does not clear that variable, so
+# every shell inside tmux inherits it and would fight tmux over the title. $TMUX
+# is the condition that actually excludes tmux. A plain TTY and an inbound ssh
+# session have neither and are left alone either way.
+#
+# DISABLE_AUTO_TITLE stands down oh-my-zsh's own title writers. termsupport.zsh
+# registers omz_termsupport_precmd and omz_termsupport_preexec, and without this
+# there are two writers per hook with the winner decided by registration order,
+# which is not something to rely on. Setting it this late still works: both
+# functions test it on every call (`[[ "${DISABLE_AUTO_TITLE:-}" != true ]] ||
+# return 0`), so they stay registered and return immediately rather than never
+# being added. Check that line in ~/.oh-my-zsh/lib/termsupport.zsh still looks
+# like that after an oh-my-zsh update.
+DISABLE_AUTO_TITLE=true
+
+if [[ -n $KITTY_WINDOW_ID && -z $TMUX ]]; then
+	# printf, not `print -n`: printf expands escapes in the FORMAT only, so \e and
+	# \a work while a directory or command name containing a backslash is passed
+	# through untouched. `print -n "\e]2;$1\a"` expanded escapes in $1 too, which
+	# let a filename inject bytes into the control sequence.
+	_kitty_set_title() { printf '\e]2;%s\a' "$1" }
+
+	_kitty_title_precmd() {
+		local name=${PWD:t}
+		# ${PWD:t} is empty at / and says "kairav" at $HOME, neither of which is
+		# what you call those two places.
+		[[ $PWD == $HOME ]] && name="~"
+		[[ -z $name ]] && name="/"
+		_kitty_set_title "$name"
+	}
+
+	# $1 is the line as typed. (z) splits it into shell words and :t takes the
+	# basename of the first, so `sudo apt ...` stays `sudo` and
+	# `./scripts/deploy.sh --now` becomes `deploy.sh`.
+	#
+	# ssh is the exception: a row of tabs all reading `ssh` is the problem this
+	# whole section exists to fix, so the destination is kept. The first argument
+	# that is not an option and not the value of one is the host; -o, -p, -i, -l
+	# and friends take a value, which must not be mistaken for it.
+	_kitty_title_preexec() {
+		local -a words=( ${(z)1} )
+		local first=${words[1]:t}
+		if [[ $first == ssh ]]; then
+			local -i i=2 skip=0
+			for (( ; i <= $#words; i++ )); do
+				if (( skip )); then
+					skip=0
+				elif [[ ${words[i]} == -[bcDEeFIiJLlmOopQRSWw] ]]; then
+					skip=1
+				elif [[ ${words[i]} != -* ]]; then
+					_kitty_set_title "ssh ${${words[i]}##*@}"
+					return
+				fi
+			done
+		fi
+		_kitty_set_title "$first"
+	}
+
+	add-zsh-hook precmd  _kitty_title_precmd
+	add-zsh-hook preexec _kitty_title_preexec
+fi
+
+
+# =============================================================================
+# 9. TOOLCHAINS, PATH AND ENVIRONMENT
 # =============================================================================
 #
 # NOTE: several entries below are already exported by ~/.zshenv and ~/.zprofile,
