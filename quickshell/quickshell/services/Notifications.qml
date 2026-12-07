@@ -141,6 +141,10 @@ Singleton {
             n.tracked = true;
             root.trim();
 
+            // A sender closing its notification (CloseNotification, e.g.
+            // kitty-copy-toast replacing its last popup) takes the toast too.
+            n.closed.connect(() => root.hidePopup(n));
+
             if (root.dnd) return;
 
             root.popups = root.popups.concat([n]);

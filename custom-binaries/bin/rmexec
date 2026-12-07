@@ -1,15 +1,19 @@
 #!/bin/python
 
 import os
+from os.path import isfile
 import sys
 
 if len(sys.argv) not in [2, 3]:
-    print("Usage : rmexec -<flag> <dir>")
-    print("Flag option : -v")
+    print("Usage : rmexec -<flag> <dir> -file file")
+    print("Flag option : -v, -h")
+    print("If -file, then it removes those kinds of files instead")
     print("Only one command line argument required")
     sys.exit(1)
 
 arg = sys.argv[1]
+file_type = ""
+useFile = False
 
 if arg == "-h" or arg == "help":
     print("Usage : rmexec -<flag> <dir>")
@@ -25,9 +29,19 @@ if arg == "-v":
         print("Only one command line argument required")
     verbose = True
     arg = sys.argv[2]
+    if len(sys.argv) > 4 and sys.argv[3] == "-file":
+        file_type = sys.argv[2]
+        useFile = True
+
 
 for file in os.listdir(arg):
-    if os.path.isfile(file) and os.access(file, os.X_OK):
-        if verbose:
-            print(f"Removing file : {file}")
-        os.remove(file)
+    if not useFile:
+        if os.path.isfile(file) and os.access(file, os.X_OK):
+            if verbose:
+                print(f"Removing file : {file}")
+            os.remove(file)
+    else:
+        if os.path.isfile(file) and file.endswith(file_type):
+            if verbose:
+                print(f"Removing file : {file}")
+            os.remove(file)

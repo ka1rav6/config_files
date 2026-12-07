@@ -110,7 +110,7 @@
         ],
         "ram": true,
         "snapToGrid": true,
-        "visualizer": false,
+        "visualizer": true,
         "widgetLayout": {
             "battery": {
                 "x": 0.8593996840442338,
@@ -213,6 +213,9 @@
     "launcher": {
         "maxResults": 8,
         "recent": [
+            "com.anthropic.Claude",
+            "brave-browser",
+            "google-chrome",
             "gnome-system-monitor-kde",
             "chrome-hnpfjngllnobngcgfapefoaidbinmjnm-Profile_1",
             "org.gnome.DejaDup"

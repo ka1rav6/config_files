@@ -9,18 +9,28 @@
 #   Holding the copy key down raises one popup per press. The usual fix is the
 #   x-canonical-private-synchronous hint, but the notification daemon here is
 #   Quickshell (~/.config/quickshell/services/Notifications.qml) and it does not
-#   implement that hint. replaces_id is a plain parameter of the DBus Notify
-#   call rather than a hint, so it works: the last popup's id is kept in a file
-#   and handed back with -r, and the daemon updates that popup instead of
-#   adding another. Starting from 0 asks for a fresh id, which is also what
-#   happens the first time and after a reboot.
+#   implement that hint. So the last popup's id is kept in a file, that popup
+#   is closed over DBus, and a fresh one is sent. One toast on screen, and one
+#   "Copied" entry in the history at most.
+#
+#   NOT replaces_id (notify-send -r): Quickshell updates a replaced
+#   notification in place without raising its `notification` signal, so once
+#   the first toast timed out every later copy changed a hidden history entry
+#   and showed nothing. Closing works because Notifications.qml hides a toast
+#   when its notification closes.
 #
 #   If Quickshell ever learns the hint, delete this file and put notify-send
 #   back in kitty.conf with -h string:x-canonical-private-synchronous:<key>.
 set -eu
 id_file="${XDG_RUNTIME_DIR:-/tmp}/kitty-copy-toast.id"
 id=$(cat "$id_file" 2>/dev/null || true)
+if [ -n "$id" ]; then
+	gdbus call --session --dest org.freedesktop.Notifications \
+		--object-path /org/freedesktop/Notifications \
+		--method org.freedesktop.Notifications.CloseNotification "$id" \
+		>/dev/null 2>&1 || true
+fi
 notify-send -a kitty -u low -t 1400 -i edit-copy \
-	-p -r "${id:-0}" "${1:-Copied to clipboard}" >"$id_file" 2>/dev/null ||
+	-p "${1:-Copied to clipboard}" >"$id_file" 2>/dev/null ||
 	# A failed notification must never look like a failed copy.
 	rm -f "$id_file"
