@@ -212,7 +212,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 # Rust: puts ~/.cargo/bin (cargo, rustc, rustup, and everything `cargo install`
 # has ever built) on PATH.
-. "$HOME/.cargo/env"
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"  # absent on NixOS unless rustup has run
 
 # Added by the jcode installer — duplicates the ~/.local/bin line above.
 export PATH="/home/kairav/.local/bin:$PATH"

@@ -27,7 +27,7 @@ typeset -U path PATH
 
 # Rust toolchain: puts ~/.cargo/bin on PATH — cargo, rustc, rustup, plus every
 # binary `cargo install` has produced (waycal, among others).
-. "$HOME/.cargo/env"
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"  # absent on NixOS unless rustup has run
 
 # Added by the jcode installer. Kept ahead of the system directories so
 # user-installed tools win over distro ones.

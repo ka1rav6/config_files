@@ -10,6 +10,12 @@ hl.env(
         .. home
         .. "/.local/bin:"
         .. "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin"
+        -- Keep the PATH the session started with, after the dirs above. On
+        -- Ubuntu it only repeats them; on NixOS it is the only place programs
+        -- live (/run/current-system/sw/bin, /etc/profiles/per-user/$USER/bin),
+        -- so dropping it would leave every exec_cmd below unable to find
+        -- waybar, kitty, quickshell, ...
+        .. ((os.getenv("PATH") or "") ~= "" and (":" .. os.getenv("PATH")) or "")
 )
 
 -- Toolkit hints. Without these, Electron apps (VS Code, Cursor, Claude,

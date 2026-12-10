@@ -32,6 +32,16 @@ running="$(hyprctl version -j 2>/dev/null | python3 -c 'import json,sys; print(j
 [[ -n "$running" ]] || { echo "qs-pointer: Hyprland is not answering" >&2; exit 1; }
 headers="$(grep -s -m1 'GIT_COMMIT_HASH' /usr/include/hyprland/src/version.h | sed 's/.*"\(.*\)".*/\1/')"
 
+# NixOS builds the plugin with the system, against the exact Hyprland it runs
+# (~/dotfiles/nixos/pkgs/qs-pointer.nix), and there are no /usr/include headers
+# to build against here. Take that build as if this script had just made it.
+# The file does not exist on Ubuntu, so nothing changes there.
+prebuilt="${QS_POINTER_PREBUILT:-/run/current-system/sw/lib/qs-pointer/qs-pointer.so}"
+if [[ -f "$prebuilt" ]]; then
+    install -m 755 "$prebuilt" "$so"
+    echo "$running" >"$stamp"
+fi
+
 if [[ ! -f "$so" || "$(cat "$stamp" 2>/dev/null)" != "$running" || "$dir/main.cpp" -nt "$so" ]]; then
     if [[ "$headers" != "$running" ]]; then
         echo "qs-pointer: headers are for '$headers' but Hyprland is '$running'; not building" >&2

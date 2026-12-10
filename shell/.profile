@@ -30,7 +30,7 @@ fi
 # Added by Toolbox App
 export PATH="$PATH:/home/kairav/.local/share/JetBrains/Toolbox/scripts"
 
-. "$HOME/.cargo/env"
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"  # absent on NixOS unless rustup has run
 
 # Added by jcode installer
 export PATH="/home/kairav/.local/bin:$PATH"

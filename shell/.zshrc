@@ -163,7 +163,7 @@ fzf-file-widget-preview() {
 				--height 70% \
 				--layout=reverse \
 				--border=rounded \
-				--preview 'batcat --style=numbers --color=always --line-range=:200 {} 2>/dev/null || cat {} 2>/dev/null || file {}' \
+				--preview 'batcat --style=numbers --color=always --line-range=:200 {} 2>/dev/null || bat --style=numbers --color=always --line-range=:200 {} 2>/dev/null || cat {} 2>/dev/null || file {}' \
 				--preview-window='right:60%'
 	) || return  # non-zero exit means Esc/Ctrl+C — leave the line untouched
 
@@ -225,7 +225,9 @@ alias grep='grep --color=auto'
 # Ubuntu ships bat as `batcat`; the `bat` name belongs to another package.
 # Remember this alias is interactive-only — scripts and fzf previews must call
 # batcat directly (see the FZF_CTRL_T_OPTS note above).
-alias bat='batcat'
+# Only on systems that actually ship `batcat` (Ubuntu). On NixOS the binary is
+# already called `bat`, and this alias would point it at a missing command.
+command -v batcat >/dev/null && alias bat='batcat'
 
 # zoxide's `z`: a cd that ranks directories by how often you visit them, so
 # `cd proj` lands in ~/dev/some/deep/project once you have been there. Plain
@@ -644,6 +646,12 @@ export NVM_DIR="$HOME/.nvm"
 # (~0 ms), so globally installed CLIs — opencode, openclaw, tsc, tsx, … — resolve
 # in every shell. The lazy stubs below are unaffected: they still load real nvm
 # on first use, and a later `nvm use` prepends its own path, so it still wins.
+#
+# Everything nvm-related is skipped when nvm is not installed (NixOS provides
+# node/npm system-wide instead): without this guard `$(<.../alias/default)`
+# prints "no such file" on every shell start, and the stubs below would shadow
+# the system node for nothing.
+if [ -s "$NVM_DIR/nvm.sh" ]; then
 _nvm_bin=("$NVM_DIR"/versions/node/v$(<"$NVM_DIR/alias/default")*/bin(Nn))
 (( $#_nvm_bin )) && export PATH="${_nvm_bin[-1]}:$PATH"
 unset _nvm_bin
@@ -662,6 +670,7 @@ for _nvm_cmd in nvm node npm npx corepack yarn pnpm; do
 	eval "${_nvm_cmd}() { _nvm_load; command -v ${_nvm_cmd} >/dev/null && ${_nvm_cmd} \"\$@\"; }"
 done
 unset _nvm_cmd
+fi
 
 # --- Other toolchains --------------------------------------------------------
 # ~/bin was merged into ~/.local/bin, which .zshenv already puts on PATH.
